@@ -44,12 +44,23 @@ export class EmailOtpService {
     )
   }
 
+  /**
+   * @deprecated Use {@link EmailOtpService.sendVerificationOtp} to send a code,
+   * or {@link EmailOtpService.requestEmailChange} to start an email address change.
+   * For server-side generation, use `auth.api.createVerificationOTP`.
+   */
   createVerificationOtp(data: { email: string; type: EmailOtpType }): Observable<string> {
     return defer(() => this.emailOtp.createVerificationOtp(data)).pipe(
       map((data) => this.mainService.mapData<string>(data as any)),
     )
   }
 
+  /**
+   * @deprecated Pass the user's code to {@link EmailOtpService.signInEmailOtp} for sign-in,
+   * {@link EmailOtpService.verifyEmail} to verify their address, or
+   * {@link EmailOtpService.checkVerificationOtp} to check the code.
+   * For server-side retrieval, use `auth.api.getVerificationOTP`.
+   */
   getVerificationOtp(data: { email: string; type: EmailOtpType }): Observable<{ otp: string | null }> {
     return defer(() => this.emailOtp.getVerificationOtp({ query: data })).pipe(
       map((data) => this.mainService.mapData<{ otp: string | null }>(data as any)),

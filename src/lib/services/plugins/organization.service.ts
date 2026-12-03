@@ -2,12 +2,25 @@ import { inject, Injectable, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
-import type { Organization, Member, Invitation, Team, TeamMember, OrganizationRole } from 'better-auth/plugins/organization'
+import type {
+  Organization,
+  Member,
+  Invitation,
+  Team,
+  TeamMember,
+  OrganizationRole,
+} from 'better-auth/plugins/organization'
 
 type FullOrganizationParams = {
   organizationId?: string
   organizationSlug?: string
   membersLimit?: number
+}
+
+export type FullOrganization = Organization & {
+  members: (Member & { user: { id: string; name: string; email: string; image?: string | null } })[]
+  invitations: Invitation[]
+  teams?: Team[]
 }
 
 type InvitationDetails = {
@@ -65,20 +78,18 @@ export class OrganizationService {
     return this.mainService.readResource<Organization[]>(() => this.organization.list())
   }
 
-  setActive(data: { organizationId?: string; organizationSlug?: string }): Observable<Organization> {
-    return defer(() => this.organization.setActive(data)).pipe(
-      map((data) => this.mainService.mapData<Organization>(data as any)),
-    )
+  /** Pass `organizationId: null` to clear the active organization and receive `null`. */
+  setActive(data: { organizationId?: string | null; organizationSlug?: string }): Observable<Organization | null> {
+    return this.mainService.read<Organization | null>(() => this.organization.setActive(data))
   }
 
-  getFullOrganization(data: FullOrganizationParams): Observable<Organization> {
-    return defer(() => this.organization.getFullOrganization({ query: data })).pipe(
-      map((data) => this.mainService.mapData<Organization>(data as any)),
-    )
+  /** Defaults to the active organization and returns `null` when none is active. */
+  getFullOrganization(data: FullOrganizationParams = {}): Observable<FullOrganization | null> {
+    return this.mainService.read<FullOrganization | null>(() => this.organization.getFullOrganization({ query: data }))
   }
 
-  fullOrganizationResource(params: () => FullOrganizationParams): ResourceRef<Organization | undefined> {
-    return this.mainService.readResourceWithParams<Organization, FullOrganizationParams>(params, (data) =>
+  fullOrganizationResource(params: () => FullOrganizationParams): ResourceRef<FullOrganization | null | undefined> {
+    return this.mainService.readResourceWithParams<FullOrganization | null, FullOrganizationParams>(params, (data) =>
       this.organization.getFullOrganization({ query: data }),
     )
   }

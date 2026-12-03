@@ -4,10 +4,12 @@ import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
 
-type ListUsersParams = {
+type UserSearchOperator = 'contains' | 'starts_with' | 'ends_with'
+
+type ListUsersQuery = {
   searchValue?: string
   searchField?: 'email' | 'name'
-  searchOperator?: 'contains' | 'start_with' | 'end_with'
+  searchOperator?: UserSearchOperator
   limit?: number
   offset?: number
   sortBy?: string
@@ -17,7 +19,12 @@ type ListUsersParams = {
   filterOperator?: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte'
 }
 
-type ListUsersResult = { users: User[]; total: number; limit: number; offset: number }
+type ListUsersParams = Omit<ListUsersQuery, 'searchOperator'> & {
+  /** Use `starts_with` and `ends_with`. Older spellings are accepted for compatibility. */
+  searchOperator?: UserSearchOperator | 'start_with' | 'end_with'
+}
+
+type ListUsersResult = { users: User[]; total: number; limit?: number; offset?: number }
 
 @Injectable({ providedIn: 'root' })
 export class AdminService {
@@ -60,12 +67,12 @@ export class AdminService {
   }
 
   listUsers(data: ListUsersParams): Observable<ListUsersResult> {
-    return this.mainService.read<ListUsersResult>(() => this.admin.listUsers(data))
+    return this.mainService.read<ListUsersResult>(() => this.requestUsers(data))
   }
 
   usersResource(params: () => ListUsersParams): ResourceRef<ListUsersResult | undefined> {
     return this.mainService.readResourceWithParams<ListUsersResult, ListUsersParams>(params, (data) =>
-      this.admin.listUsers(data),
+      this.requestUsers(data),
     )
   }
 
@@ -131,5 +138,15 @@ export class AdminService {
 
   checkRolePermission(data: { role: string; permissions: Record<string, string[]> }) {
     return defer(() => this.admin.checkRolePermission(data))
+  }
+
+  private requestUsers({ searchOperator, ...filters }: ListUsersParams) {
+    const query: ListUsersQuery = {
+      ...filters,
+      searchOperator:
+        searchOperator === 'start_with' ? 'starts_with' : searchOperator === 'end_with' ? 'ends_with' : searchOperator,
+    }
+
+    return this.admin.listUsers({ query })
   }
 }

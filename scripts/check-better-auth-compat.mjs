@@ -297,6 +297,7 @@ import { anonymousClient, emailOTPClient, magicLinkClient, multiSessionClient, o
 import {
   type Account,
   AccountService,
+  AdminService,
   AnonymousService,
   AuthService,
   EmailOtpService,
@@ -349,9 +350,11 @@ ${optionalReferences}
 void exportedSurface
 
 declare const accountService: AccountService
+declare const adminService: AdminService
 declare const authService: AuthService
 declare const emailOtpService: EmailOtpService
 declare const genericOauthService: GenericOauthService
+declare const magicLinkService: MagicLinkService
 declare const organizationService: OrganizationService
 declare const siweService: SiweService
 declare const twoFactorService: TwoFactorService
@@ -373,6 +376,22 @@ accountService.unlinkAccount({ accountId: 'account-id' })
 accountService.getAccessToken({ accountId: 'account-id' })
 accountService.refreshToken({ useAccountCookie: true })
 accountService.accountInfo({ accountId: 'account-id' })
+adminService.listUsers({ searchOperator: 'starts_with', searchValue: 'ada', limit: 10, offset: 20 })
+adminService.usersResource(() => ({ searchOperator: 'end_with', searchValue: 'example.com' }))
+magicLinkService.verify({ token: 'magic-link-token' }).subscribe(({ data }) => {
+  if (data && typeof data === 'object' && 'session' in data) {
+    const token: string = data.session.token
+    void token
+  }
+})
+organizationService.getFullOrganization().subscribe((organization) => {
+  const memberEmail: string | undefined = organization?.members[0]?.user.email
+  void memberEmail
+})
+const activeOrg = organizationService.fullOrganizationResource(() => ({}))
+const activeMemberEmail: string | undefined = activeOrg.value()?.members[0]?.user.email
+void activeMemberEmail
+organizationService.setActive({ organizationId: null })
 const registration: Observable<SignUpEmailResult> = authService.signUpEmail({
   name: 'Ada',
   email: 'ada@example.com',

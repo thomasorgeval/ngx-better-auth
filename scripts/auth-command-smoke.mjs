@@ -1,12 +1,28 @@
 import assert from 'node:assert/strict'
 import '@angular/compiler'
 import { HttpClient } from '@angular/common/http'
-import { createEnvironmentInjector, Injector, ɵINJECTOR_SCOPE } from '@angular/core'
-import { emailOTPClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
 import {
+  ApplicationRef,
+  createEnvironmentInjector,
+  Injector,
+  provideZonelessChangeDetection,
+  ɵINJECTOR_SCOPE,
+} from '@angular/core'
+import {
+  adminClient,
+  emailOTPClient,
+  magicLinkClient,
+  organizationClient,
+  twoFactorClient,
+  usernameClient,
+} from 'better-auth/client/plugins'
+import {
+  AdminService,
   AuthService,
   EmailOtpService,
   GenericOauthService,
+  MagicLinkService,
+  OrganizationService,
   TwoFactorService,
   UsernameService,
   provideBetterAuth,
@@ -27,18 +43,32 @@ const injector = createEnvironmentInjector(
     // The smoke fixture has no bootstrapped Angular application.
     { provide: ɵINJECTOR_SCOPE, useValue: 'root' },
     { provide: HttpClient, useValue: {} },
+    provideZonelessChangeDetection(),
     provideBetterAuth({
       baseURL: 'https://app.example.com',
-      plugins: [emailOTPClient(), twoFactorClient(), usernameClient()],
+      plugins: [
+        adminClient(),
+        emailOTPClient(),
+        magicLinkClient(),
+        organizationClient(),
+        twoFactorClient(),
+        usernameClient(),
+      ],
       fetchOptions: {
         async customFetchImpl(url, options) {
-          const path = new URL(url).pathname
+          const request = new URL(url)
           // Better Auth can schedule a session refresh after the command completes.
-          if (finished && path === '/api/auth/get-session') {
+          if (finished && request.pathname === '/api/auth/get-session') {
             return Response.json(null)
           }
           const reply = replies.shift()
-          assert.equal(path, '/api/auth' + reply?.path)
+          assert.equal(request.pathname, '/api/auth' + reply?.path)
+          if (reply.method) {
+            assert.equal(options.method, reply.method)
+          }
+          if (reply.query) {
+            assert.deepEqual(Object.fromEntries(request.searchParams), reply.query)
+          }
           if (reply.body) {
             assert.deepEqual(JSON.parse(options.body), reply.body)
           }
@@ -50,8 +80,8 @@ const injector = createEnvironmentInjector(
   Injector.NULL,
 )
 
-function respond(path, data, { status = 200, body } = {}) {
-  replies.push({ path, data, status, body })
+function respond(path, data, { status = 200, body, query, method } = {}) {
+  replies.push({ path, data, status, body, query, method })
 }
 
 function emissions(result) {
@@ -59,6 +89,69 @@ function emissions(result) {
 }
 
 try {
+  const admin = injector.get(AdminService)
+  const app = injector.get(ApplicationRef)
+  const magicLink = injector.get(MagicLinkService)
+  const organizations = injector.get(OrganizationService)
+  const adminParams = {
+    searchField: 'email',
+    searchValue: 'ada+',
+    searchOperator: 'starts_with',
+    limit: 5,
+    offset: 10,
+    sortBy: 'email',
+    sortDirection: 'desc',
+    filterField: 'emailVerified',
+    filterOperator: 'eq',
+    filterValue: false,
+  }
+  const adminQuery = { ...adminParams, limit: '5', offset: '10', filterValue: 'false' }
+  const users = { users: [user], total: 11, limit: 5, offset: 10 }
+  respond('/admin/list-users', users, { method: 'GET', query: adminQuery })
+  assert.deepEqual(await emissions(admin.listUsers(adminParams)), [users])
+
+  respond('/admin/list-users', users, { method: 'GET', query: { ...adminQuery, searchOperator: 'ends_with' } })
+  const usersResource = admin.usersResource(() => ({ ...adminParams, searchOperator: 'end_with' }))
+  await app.whenStable()
+  assert.deepEqual(usersResource.value(), users)
+  usersResource.destroy()
+
+  const organization = { id: 'org-id', name: 'Acme', slug: 'acme', createdAt: new Date('2025-01-01T00:00:00Z') }
+  const fullOrganization = {
+    ...organization,
+    members: [{ id: 'member-id', role: 'owner', organizationId: organization.id, userId: user.id, user }],
+    invitations: [],
+    teams: [],
+  }
+  respond('/organization/get-full-organization', fullOrganization, {
+    method: 'GET',
+    query: { organizationSlug: 'acme', membersLimit: '5' },
+  })
+  assert.deepEqual(await emissions(organizations.getFullOrganization({ organizationSlug: 'acme', membersLimit: 5 })), [
+    fullOrganization,
+  ])
+  respond('/organization/get-full-organization', null, { method: 'GET', query: {} })
+  assert.deepEqual(await emissions(organizations.getFullOrganization()), [null])
+
+  respond('/organization/get-full-organization', null, { method: 'GET', query: {} })
+  const organizationResource = organizations.fullOrganizationResource(() => ({}))
+  await app.whenStable()
+  assert.equal(organizationResource.value(), null)
+  organizationResource.destroy()
+
+  respond('/organization/set-active', null, { method: 'POST', body: { organizationId: null } })
+  assert.deepEqual(await emissions(organizations.setActive({ organizationId: null })), [null])
+
+  const magicToken = { token: 'magic+link' }
+  const verifiedLink = { token: session.token, user, session }
+  respond('/magic-link/verify', verifiedLink, { method: 'GET', query: magicToken })
+  assert.deepEqual(await emissions(magicLink.verify(magicToken)), [{ data: verifiedLink, error: null }])
+
+  const magicCallback = { ...magicToken, callbackURL: '/account' }
+  const callbackBody = { redirected: true }
+  respond('/magic-link/verify', callbackBody, { method: 'GET', query: magicCallback })
+  assert.deepEqual(await emissions(magicLink.verify(magicCallback)), [{ data: callbackBody, error: null }])
+
   const auth = injector.get(AuthService)
   const emailOtp = injector.get(EmailOtpService)
   const genericOauth = injector.get(GenericOauthService)
@@ -126,6 +219,15 @@ try {
   assert.deepEqual(await emissions(username.signInUsername(usernameCredentials)), [challenge])
 
   const emailOtpCredentials = { email: credentials.email, otp: '123456' }
+  const otpRequest = { email: credentials.email, type: 'sign-in' }
+  const otpAccepted = { success: true }
+  respond('/email-otp/send-verification-otp', otpAccepted, { method: 'POST', body: otpRequest })
+  assert.deepEqual(await emissions(emailOtp.sendVerificationOtp(otpRequest)), [otpAccepted])
+
+  const otpCheck = { ...otpRequest, otp: emailOtpCredentials.otp }
+  respond('/email-otp/check-verification-otp', otpAccepted, { method: 'POST', body: otpCheck })
+  assert.deepEqual(await emissions(emailOtp.checkVerificationOtp(otpCheck)), [otpAccepted])
+
   respond('/sign-in/email-otp', { code: 'INVALID_OTP', message: 'Invalid OTP' }, { status: 400 })
   await assert.rejects(emissions(emailOtp.signInEmailOtp(emailOtpCredentials)), { code: 'INVALID_OTP', status: 400 })
 
