@@ -4,11 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Changed
+## [1.7.1] - 2026-12-03
+
+### Breaking changes
 
 - Authentication commands return the session when one was created and expose separate results for sign-up without a session, a second-factor challenge, and OAuth redirection. This also affects the email branch of `UsernameService.signIn` and `GenericOauthService.signIn`.
-- `AuthService.session` is read-only. Use the session status and error signals to distinguish the initial check, an anonymous visitor, and a failed session request.
-- Resource factories accept a caller injector for automatic cleanup and cancel requests when Angular invalidates a load.
+- `AuthService.session` is read-only. Use `refreshSession()` to refresh it and read the session status and error signals to distinguish the initial check, an anonymous visitor, and a failed session request.
+- Resource factories called outside an Angular injection context require an explicit `Injector`. Resources use the caller's injector for automatic cleanup and cancel requests when Angular invalidates a load.
+
+### Changed
+
 - Guard helpers accept Angular redirect results, and the `canActivate` wrapper accepts native `CanActivateFn` guards.
 - `configureBetterAuth` exposes an injection token for the shared Better Auth client with plugin and field inference.
 - Username availability uses the configured Better Auth transport. It no longer requires Angular's `HttpClient` setup.
@@ -20,6 +25,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Synchronized the shared session after email sign-in, sign-out, and two-factor verification.
 - Made the username optional for email registration and report successful sign-ups that do not start a session.
 - Exposed the second-factor challenge during email sign-in and propagated OTP and TOTP verification errors.
 - Returned the authorization URL when manual OAuth redirection is requested.
@@ -95,7 +101,8 @@ pnpm add @better-auth/passkey
 import { passkeyClient } from "@better-auth/passkey/client";
 ```
 
-[Unreleased]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.6.2...HEAD
+[Unreleased]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.7.0...v1.7.1
 [1.6.2]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/thomasorgeval/ngx-better-auth/compare/v0.11.0...v1.6.0
