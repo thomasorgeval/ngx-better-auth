@@ -1,7 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core'
 import type { BetterFetchError } from 'better-auth/client'
 import { defer, filter, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
-import { MainService } from './main.service'
+import { MainService, type PasswordSignInResult } from './main.service'
 import { Provider, Session, User } from '../models'
 import { BetterAuthFetchOptions } from './plugins/captcha.service'
 
@@ -11,18 +11,18 @@ type SessionState = {
   isPending: boolean
 }
 
-type EmailSignIn = { redirect: boolean; token: string; url?: string; user: User }
-type TwoFactorChallenge = { twoFactorRedirect: true; twoFactorMethods: ('otp' | 'totp')[] }
 type ProviderRedirect = { url: string; redirect: boolean }
 type IdTokenSignIn = { redirect: false; token: string; user: User; url?: undefined }
 
-export type SignInEmailResult = (EmailSignIn & { session: Session }) | TwoFactorChallenge
+export type SignInEmailResult = PasswordSignInResult
 
 export type SignUpEmailResult =
   | { token: null; user: User; session: null }
   | { token: string; user: User; session: Session }
 
 export type SignInProviderResult = ProviderRedirect | (IdTokenSignIn & { session: Session })
+
+export type DeleteUserResult = { success: true; message: 'User deleted' | 'Verification email sent' }
 
 @Injectable({
   providedIn: 'root',
@@ -104,9 +104,7 @@ export class AuthService {
     rememberMe?: boolean
     fetchOptions?: BetterAuthFetchOptions
   }): Observable<SignInEmailResult> {
-    return this.mainService
-      .read<EmailSignIn | TwoFactorChallenge>(() => this.client.signIn.email(data))
-      .pipe(switchMap((result) => ('twoFactorRedirect' in result ? of(result) : this.withSession(result))))
+    return this.mainService.signInWithPassword(() => this.client.signIn.email(data))
   }
 
   /**
@@ -133,7 +131,7 @@ export class AuthService {
             return of({ token, user, session: null })
           }
 
-          return this.withSession({ token, user })
+          return this.mainService.withSession({ token, user })
         }),
       )
   }
@@ -169,7 +167,7 @@ export class AuthService {
           callbackURL: data.callbackURL ?? (typeof window === 'undefined' ? undefined : window.location.origin),
         }),
       )
-      .pipe(switchMap((result) => ('token' in result ? this.withSession(result) : of(result))))
+      .pipe(switchMap((result) => ('token' in result ? this.mainService.withSession(result) : of(result))))
   }
 
   signOut(): Observable<null> {
@@ -249,26 +247,8 @@ export class AuthService {
     )
   }
 
-  deleteUser(data?: { callbackURL?: string; token?: string; password?: string }): Observable<null> {
-    return defer(() => this.client.deleteUser(data)).pipe(
-      map((data) => this.mainService.mapData(data as any)),
-      switchMap(() => this.sessionState$.pipe(filter((s) => s === null))),
-      first(),
-    )
-  }
-
-  private withSession<T extends { token: string }>(result: T): Observable<T & { session: Session }> {
-    return this.mainService
-      .read<{ session: Session } | null>(() => this.client.getSession())
-      .pipe(
-        map((data) => {
-          const session = data?.session
-          if (!session || session.token !== result.token) {
-            throw new Error('Better Auth did not return the session created by this request')
-          }
-
-          return { ...result, session }
-        }),
-      )
+  /** Reports whether the account was deleted or the confirmation email was sent. */
+  deleteUser(data?: { callbackURL?: string; token?: string; password?: string }): Observable<DeleteUserResult> {
+    return this.mainService.read<DeleteUserResult>(() => this.client.deleteUser(data))
   }
 }

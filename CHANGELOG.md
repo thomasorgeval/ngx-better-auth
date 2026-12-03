@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 - Made the username optional for email registration and report successful sign-ups that do not start a session.
 - Exposed the second-factor challenge during email sign-in and propagated OTP and TOTP verification errors.
 - Returned the authorization URL when manual OAuth redirection is requested.
+- Made username and email OTP sign-ins return a single result and propagate credential errors. Username sign-in also exposes the two-factor challenge.
+- Made account deletion report when a confirmation email was sent or when the account was deleted.
 
 ## [1.6.2] - 2026-06-19
 

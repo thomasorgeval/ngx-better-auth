@@ -1,17 +1,17 @@
 import { inject, Injectable } from '@angular/core'
-import { defer, filter, map, Observable, switchMap } from 'rxjs'
+import { defer, map, Observable, switchMap } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
-import { AuthService } from '../auth.service'
-import { User } from '../../models'
+import { Session, User } from '../../models'
 import { BetterAuthFetchOptions } from './captcha.service'
 
 type EmailOtpType = 'sign-in' | 'change-email' | 'email-verification' | 'forget-password'
 
+export type SignInEmailOtpResult = { token: string; user: User; session: Session }
+
 @Injectable({ providedIn: 'root' })
 export class EmailOtpService {
   private readonly mainService = inject(MainService)
-  private readonly authService = inject(AuthService)
 
   emailOtp: any
 
@@ -21,10 +21,17 @@ export class EmailOtpService {
     this.emailOtp = client.emailOtp
   }
 
-  signInEmailOtp(data: { email: string; otp: string; name?: string; image?: string; [key: string]: any }) {
-    return defer(() => (this.mainService.authClient.signIn as any).emailOtp(data)).pipe(
-      switchMap(() => this.authService.sessionState$.pipe(filter((s) => s !== null))),
-    )
+  /** Signs in with an email code and returns the authenticated session. */
+  signInEmailOtp(data: {
+    email: string
+    otp: string
+    name?: string
+    image?: string
+    [key: string]: any
+  }): Observable<SignInEmailOtpResult> {
+    return this.mainService
+      .read<{ token: string; user: User }>(() => this.mainService.authClient.signIn.emailOtp(data))
+      .pipe(switchMap((result) => this.mainService.withSession(result)))
   }
 
   sendVerificationOtp(data: {

@@ -350,10 +350,12 @@ void exportedSurface
 
 declare const accountService: AccountService
 declare const authService: AuthService
+declare const emailOtpService: EmailOtpService
 declare const genericOauthService: GenericOauthService
 declare const organizationService: OrganizationService
 declare const siweService: SiweService
 declare const twoFactorService: TwoFactorService
+declare const usernameService: UsernameService
 
 const account: Account = {
   id: 'account-id',
@@ -389,7 +391,16 @@ const genericSignIn: Observable<SignInProviderResult> = genericOauthService.sign
   providerId: 'custom-provider',
   callbackURL: '/account',
 })
-void [registration, emailSignIn, socialSignIn, genericSignIn]
+const usernameSignIn: Observable<SignInEmailResult> = usernameService.signInUsername({
+  username: 'ada',
+  password: 'password',
+})
+emailOtpService.signInEmailOtp({ email: 'ada@example.com', otp: '123456' }).subscribe(({ session }) => {
+  const token: string = session.token
+  void token
+})
+const deletion: Observable<{ success: true; message: 'User deleted' | 'Verification email sent' }> = authService.deleteUser()
+void [registration, emailSignIn, socialSignIn, genericSignIn, usernameSignIn, deletion]
 genericOauthService.link({ providerId: 'custom-provider', callbackURL: '/account' })
 
 siweService.getNonce()

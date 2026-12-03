@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
 import '@angular/compiler'
+import { HttpClient } from '@angular/common/http'
 import { createEnvironmentInjector, Injector, ɵINJECTOR_SCOPE } from '@angular/core'
-import { twoFactorClient } from 'better-auth/client/plugins'
-import { AuthService, GenericOauthService, TwoFactorService, provideBetterAuth } from 'ngx-better-auth'
+import { emailOTPClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
+import {
+  AuthService,
+  EmailOtpService,
+  GenericOauthService,
+  TwoFactorService,
+  UsernameService,
+  provideBetterAuth,
+} from 'ngx-better-auth'
 import { firstValueFrom, timeout, toArray } from 'rxjs'
 
 const credentials = { email: 'ada@example.com', password: 'password' }
@@ -12,18 +20,25 @@ const signedIn = { user, token: session.token, redirect: false }
 const challenge = { twoFactorRedirect: true, twoFactorMethods: ['totp', 'otp'] }
 const redirect = { url: 'https://provider.example.com/authorize', redirect: false }
 const replies = []
+let finished = false
 
 const injector = createEnvironmentInjector(
   [
     // The smoke fixture has no bootstrapped Angular application.
     { provide: ɵINJECTOR_SCOPE, useValue: 'root' },
+    { provide: HttpClient, useValue: {} },
     provideBetterAuth({
       baseURL: 'https://app.example.com',
-      plugins: [twoFactorClient()],
+      plugins: [emailOTPClient(), twoFactorClient(), usernameClient()],
       fetchOptions: {
         async customFetchImpl(url, options) {
+          const path = new URL(url).pathname
+          // Better Auth can schedule a session refresh after the command completes.
+          if (finished && path === '/api/auth/get-session') {
+            return Response.json(null)
+          }
           const reply = replies.shift()
-          assert.equal(new URL(url).pathname, '/api/auth' + reply?.path)
+          assert.equal(path, '/api/auth' + reply?.path)
           if (reply.body) {
             assert.deepEqual(JSON.parse(options.body), reply.body)
           }
@@ -45,8 +60,10 @@ function emissions(result) {
 
 try {
   const auth = injector.get(AuthService)
+  const emailOtp = injector.get(EmailOtpService)
   const genericOauth = injector.get(GenericOauthService)
   const twoFactor = injector.get(TwoFactorService)
+  const username = injector.get(UsernameService)
   const registration = { name: 'Ada', ...credentials }
 
   respond('/sign-up/email', { user, token: null }, { body: registration })
@@ -93,8 +110,49 @@ try {
     assert.deepEqual(await emissions(verify({ code: '123456' })), [{ status: true }])
   }
 
+  const usernameCredentials = { username: 'ada', password: credentials.password }
+  const invalidCredentials = { code: 'INVALID_USERNAME_OR_PASSWORD', message: 'Invalid username or password' }
+  respond('/sign-in/username', invalidCredentials, { status: 401, body: usernameCredentials })
+  await assert.rejects(emissions(username.signInUsername(usernameCredentials)), { ...invalidCredentials, status: 401 })
+
+  respond('/sign-in/username', signedIn)
+  respond('/get-session', { user, session })
+  assert.deepEqual(
+    await emissions(username.signIn({ login: usernameCredentials.username, password: credentials.password })),
+    [{ ...signedIn, session }],
+  )
+
+  respond('/sign-in/username', challenge)
+  assert.deepEqual(await emissions(username.signInUsername(usernameCredentials)), [challenge])
+
+  const emailOtpCredentials = { email: credentials.email, otp: '123456' }
+  respond('/sign-in/email-otp', { code: 'INVALID_OTP', message: 'Invalid OTP' }, { status: 400 })
+  await assert.rejects(emissions(emailOtp.signInEmailOtp(emailOtpCredentials)), { code: 'INVALID_OTP', status: 400 })
+
+  respond('/sign-in/email-otp', { user, token: session.token }, { body: emailOtpCredentials })
+  respond('/get-session', { user, session })
+  assert.deepEqual(await emissions(emailOtp.signInEmailOtp(emailOtpCredentials)), [
+    { user, token: session.token, session },
+  ])
+
+  const confirmationSent = { success: true, message: 'Verification email sent' }
+  respond('/delete-user', confirmationSent)
+  assert.deepEqual(await emissions(auth.deleteUser()), [confirmationSent])
+
+  const confirmation = { token: 'deletion-token' }
+  const deleted = { success: true, message: 'User deleted' }
+  respond('/delete-user', deleted, { body: confirmation })
+  assert.deepEqual(await emissions(auth.deleteUser(confirmation)), [deleted])
+
+  respond('/delete-user', { code: 'INVALID_PASSWORD', message: 'Invalid password' }, { status: 400 })
+  await assert.rejects(emissions(auth.deleteUser({ password: 'wrong-password' })), {
+    code: 'INVALID_PASSWORD',
+    status: 400,
+  })
+
   assert.deepEqual(replies, [])
 } finally {
+  finished = true
   injector.destroy()
 }
 
