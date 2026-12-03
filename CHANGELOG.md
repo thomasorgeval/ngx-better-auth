@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-03
+
+### Fixed
+
+- Confirm TOTP enrollment when Better Auth rotates the session and returns the previous token.
+- Retry the session lookup once on HTTP 503 after an authentication command succeeds.
+
 ## [1.7.1] - 2026-12-03
 
 ### Breaking changes
@@ -101,7 +108,8 @@ pnpm add @better-auth/passkey
 import { passkeyClient } from "@better-auth/passkey/client";
 ```
 
-[Unreleased]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.7.2...HEAD
+[1.7.2]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.7.0...v1.7.1
 [1.6.2]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/thomasorgeval/ngx-better-auth/compare/v1.6.0...v1.6.1
