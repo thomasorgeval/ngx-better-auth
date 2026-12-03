@@ -1,6 +1,6 @@
 import { computed, inject, Injectable, signal } from '@angular/core'
 import type { BetterFetchError } from 'better-auth/client'
-import { defer, filter, first, map, Observable, shareReplay, switchMap } from 'rxjs'
+import { defer, filter, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
 import { MainService } from './main.service'
 import { Provider, Session, User } from '../models'
 import { BetterAuthFetchOptions } from './plugins/captcha.service'
@@ -10,6 +10,19 @@ type SessionState = {
   error: BetterFetchError | null
   isPending: boolean
 }
+
+type EmailSignIn = { redirect: boolean; token: string; url?: string; user: User }
+type TwoFactorChallenge = { twoFactorRedirect: true; twoFactorMethods: ('otp' | 'totp')[] }
+type ProviderRedirect = { url: string; redirect: boolean }
+type IdTokenSignIn = { redirect: false; token: string; user: User; url?: undefined }
+
+export type SignInEmailResult = (EmailSignIn & { session: Session }) | TwoFactorChallenge
+
+export type SignUpEmailResult =
+  | { token: null; user: User; session: null }
+  | { token: string; user: User; session: Session }
+
+export type SignInProviderResult = ProviderRedirect | (IdTokenSignIn & { session: Session })
 
 @Injectable({
   providedIn: 'root',
@@ -84,46 +97,48 @@ export class AuthService {
     return this.sessionState$.pipe(map((session) => !!session?.session))
   }
 
+  /** Returns the authenticated session or the two-factor challenge to complete. */
   signInEmail(data: {
     email: string
     password: string
     rememberMe?: boolean
     fetchOptions?: BetterAuthFetchOptions
-  }): Observable<{
-    user: User
-    session: Session
-  }> {
-    return defer(() => this.client.signIn.email(data)).pipe(
-      map((data) => this.mainService.mapData(data as any)),
-      switchMap(() => this.sessionState$.pipe(filter((s) => s !== null))),
-      first(),
-    )
+  }): Observable<SignInEmailResult> {
+    return this.mainService
+      .read<EmailSignIn | TwoFactorChallenge>(() => this.client.signIn.email(data))
+      .pipe(switchMap((result) => ('twoFactorRedirect' in result ? of(result) : this.withSession(result))))
   }
 
   /**
    * Sign up a new user using email and password.
    *
-   * Parameters username and displayUsername can be used if the username's plugin is enabled.
-   * @param data
+   * Token and session are null when no session was created. Username fields are available with the username plugin.
    */
   signUpEmail(data: {
     name: string
     email: string
     password: string
-    username: string
+    username?: string
     displayUsername?: string
+    image?: string
+    callbackURL?: string
+    rememberMe?: boolean
     fetchOptions?: BetterAuthFetchOptions
-  }): Observable<{
-    user: User
-    session: Session
-  }> {
-    return defer(() => this.client.signUp.email(data)).pipe(
-      map((data) => this.mainService.mapData(data as any)),
-      switchMap(() => this.sessionState$.pipe(filter((s) => s !== null))),
-      first(),
-    )
+  }): Observable<SignUpEmailResult> {
+    return this.mainService
+      .read<{ token: string | null; user: User }>(() => this.client.signUp.email(data))
+      .pipe(
+        switchMap(({ token, user }) => {
+          if (token === null) {
+            return of({ token, user, session: null })
+          }
+
+          return this.withSession({ token, user })
+        }),
+      )
   }
 
+  /** Returns the provider URL or the authenticated session when signing in with an ID token. */
   signInProvider(data: {
     provider: Provider
     callbackURL?: string
@@ -146,20 +161,15 @@ export class AuthService {
     scopes?: string[]
     additionalParams?: Record<string, string>
     additionalData?: Record<string, unknown>
-  }): Observable<{
-    user: User
-    session: Session
-  }> {
-    return defer(() =>
-      this.client.signIn.social({
-        callbackURL: window.location.origin,
-        ...(data as any),
-      }),
-    ).pipe(
-      map((data) => this.mainService.mapData(data as any)),
-      switchMap(() => this.sessionState$.pipe(filter((s) => s !== null))),
-      first(),
-    )
+  }): Observable<SignInProviderResult> {
+    return this.mainService
+      .read<ProviderRedirect | IdTokenSignIn>(() =>
+        this.client.signIn.social({
+          ...data,
+          callbackURL: data.callbackURL ?? (typeof window === 'undefined' ? undefined : window.location.origin),
+        }),
+      )
+      .pipe(switchMap((result) => ('token' in result ? this.withSession(result) : of(result))))
   }
 
   signOut(): Observable<null> {
@@ -245,5 +255,20 @@ export class AuthService {
       switchMap(() => this.sessionState$.pipe(filter((s) => s === null))),
       first(),
     )
+  }
+
+  private withSession<T extends { token: string }>(result: T): Observable<T & { session: Session }> {
+    return this.mainService
+      .read<{ session: Session } | null>(() => this.client.getSession())
+      .pipe(
+        map((data) => {
+          const session = data?.session
+          if (!session || session.token !== result.token) {
+            throw new Error('Better Auth did not return the session created by this request')
+          }
+
+          return { ...result, session }
+        }),
+      )
   }
 }

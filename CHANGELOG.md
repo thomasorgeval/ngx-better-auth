@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Authentication commands return the session when one was created and expose separate results for sign-up without a session, a second-factor challenge, and OAuth redirection. This also affects the email branch of `UsernameService.signIn` and `GenericOauthService.signIn`.
+
+### Fixed
+
+- Made the username optional for email registration and report successful sign-ups that do not start a session.
+- Exposed the second-factor challenge during email sign-in and propagated OTP and TOTP verification errors.
+- Returned the authorization URL when manual OAuth redirection is requested.
+
 ## [1.6.2] - 2026-06-19
 
 ### Added

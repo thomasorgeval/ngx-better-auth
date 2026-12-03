@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, filter, map, Observable, switchMap } from 'rxjs'
 import { MainService } from '../main.service'
-import { AuthService } from '../auth.service'
+import { AuthService, type SignInEmailResult } from '../auth.service'
 import { isEmail } from '../../utils/email.util'
 import { Session, User } from '../../models'
 import { HttpClient } from '@angular/common/http'
@@ -19,10 +19,11 @@ export class UsernameService {
    * pass either email or username to sign in. Needs username plugin enabled to use username.
    * @param data : { email?: string; username?: string; password: string; rememberMe?: boolean }
    */
-  signIn(data: { login: string; password: string; rememberMe?: boolean }): Observable<{
-    user: User
-    session: Session
-  }> {
+  signIn(data: {
+    login: string
+    password: string
+    rememberMe?: boolean
+  }): Observable<SignInEmailResult | { user: User; session: Session }> {
     if (isEmail(data.login)) {
       return this.authService.signInEmail({ email: data.login, password: data.password, rememberMe: data.rememberMe })
     } else {

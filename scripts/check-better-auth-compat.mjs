@@ -305,6 +305,9 @@ import {
   MultiSessionService,
   OrganizationService,
   SessionService,
+  type SignInEmailResult,
+  type SignInProviderResult,
+  type SignUpEmailResult,
   SiweService,
   TwoFactorService,
   UsernameService,
@@ -368,12 +371,25 @@ accountService.unlinkAccount({ accountId: 'account-id' })
 accountService.getAccessToken({ accountId: 'account-id' })
 accountService.refreshToken({ useAccountCookie: true })
 accountService.accountInfo({ accountId: 'account-id' })
-authService.signInProvider({
+const registration: Observable<SignUpEmailResult> = authService.signUpEmail({
+  name: 'Ada',
+  email: 'ada@example.com',
+  password: 'password',
+})
+const emailSignIn: Observable<SignInEmailResult> = authService.signInEmail({
+  email: 'ada@example.com',
+  password: 'password',
+})
+const socialSignIn: Observable<SignInProviderResult> = authService.signInProvider({
   provider: 'custom-provider',
   idToken: { token: 'id-token', expiresAt: 0, user: { name: { firstName: 'Ada' } } },
   additionalParams: { prompt: 'consent' },
 })
-genericOauthService.signIn({ providerId: 'custom-provider', callbackURL: '/account' })
+const genericSignIn: Observable<SignInProviderResult> = genericOauthService.signIn({
+  providerId: 'custom-provider',
+  callbackURL: '/account',
+})
+void [registration, emailSignIn, socialSignIn, genericSignIn]
 genericOauthService.link({ providerId: 'custom-provider', callbackURL: '/account' })
 
 siweService.getNonce()
@@ -433,6 +449,7 @@ await import('better-auth/client/plugins')
 ${runtimeOptionalImports}
 
 console.log('runtime imports ok')
+await import('./auth-command-smoke.mjs')
 `
 
   return { runtime, typecheck }
@@ -912,6 +929,7 @@ function checkVersion(betterAuthVersion) {
   writeFileSync(join(fixtureDir, 'better-auth-api-contract.ts'), betterAuthApiContractSource().trimStart())
   writeFileSync(join(fixtureDir, 'better-auth-route-contract.mjs'), betterAuthRouteContractSource().trimStart())
   writeFileSync(join(fixtureDir, 'smoke.mjs'), sources.runtime.trimStart())
+  cpSync(join(repoRoot, 'scripts', 'auth-command-smoke.mjs'), join(fixtureDir, 'auth-command-smoke.mjs'))
 
   run('Install fixture', 'pnpm', ['install', '--config.strict-peer-dependencies=false'], { cwd: fixtureDir })
   run('Typecheck fixture', 'pnpm', ['typecheck'], { cwd: fixtureDir })
