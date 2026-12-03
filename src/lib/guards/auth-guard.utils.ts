@@ -1,10 +1,10 @@
 import { inject } from '@angular/core'
-import { Router, type UrlTree } from '@angular/router'
+import { Router, type GuardResult, type RedirectCommand, type UrlTree } from '@angular/router'
 import { catchError, map, of, type Observable } from 'rxjs'
 import { AuthService } from '../services'
 import { OrganizationService } from '../services/plugins/organization.service'
 
-type GuardRedirect = string[] | UrlTree
+type GuardRedirect = string[] | UrlTree | RedirectCommand
 
 const normalizeRoles = (role: unknown): string[] => {
   if (Array.isArray(role)) {
@@ -21,7 +21,7 @@ const normalizeRoles = (role: unknown): string[] => {
   return []
 }
 
-const redirectResult = (router: Router, redirectTo: GuardRedirect): UrlTree => {
+const redirectResult = (router: Router, redirectTo: GuardRedirect): UrlTree | RedirectCommand => {
   if (Array.isArray(redirectTo)) {
     return router.createUrlTree(redirectTo)
   }
@@ -30,35 +30,35 @@ const redirectResult = (router: Router, redirectTo: GuardRedirect): UrlTree => {
 }
 
 /**
- * Redirects unauthorized users to the specified commands (route).
+ * Redirects unauthorized users to the specified route.
  */
-export function redirectUnauthorizedTo(commands: string[] = ['/login']): () => Observable<UrlTree | boolean> {
+export function redirectUnauthorizedTo(redirectTo: GuardRedirect = ['/login']): () => Observable<GuardResult> {
   return () => {
     const auth = inject(AuthService)
     const router = inject(Router)
-    return auth.isLoggedIn$().pipe(map((isLoggedIn) => (isLoggedIn ? true : router.createUrlTree(commands))))
+    return auth.isLoggedIn$().pipe(map((isLoggedIn) => (isLoggedIn ? true : redirectResult(router, redirectTo))))
   }
 }
 
 /**
- * Redirects logged-in users to the specified commands (route).
+ * Redirects logged-in users to the specified route.
  */
-export function redirectLoggedInTo(commands: string[] = ['/']): () => Observable<UrlTree | boolean> {
+export function redirectLoggedInTo(redirectTo: GuardRedirect = ['/']): () => Observable<GuardResult> {
   return () => {
     const auth = inject(AuthService)
     const router = inject(Router)
-    return auth.isLoggedIn$().pipe(map((isLoggedIn) => (isLoggedIn ? router.createUrlTree(commands) : true)))
+    return auth.isLoggedIn$().pipe(map((isLoggedIn) => (isLoggedIn ? redirectResult(router, redirectTo) : true)))
   }
 }
 
 /**
  * Allows access only to users with at least one of the specified roles.
- * Redirects unauthorized users to the specified commands (route).
+ * Redirects unauthorized users to the specified route.
  */
 export function hasRole(
   requiredRoles: string[],
-  redirectTo: string[] = ['/unauthorized'],
-): () => Observable<UrlTree | boolean> {
+  redirectTo: GuardRedirect = ['/unauthorized'],
+): () => Observable<GuardResult> {
   return () => {
     const auth = inject(AuthService)
     const router = inject(Router)
@@ -66,7 +66,7 @@ export function hasRole(
     return auth.sessionState$.pipe(
       map((session) => {
         if (!session || !session.user) {
-          return router.createUrlTree(redirectTo)
+          return redirectResult(router, redirectTo)
         }
 
         const roles = normalizeRoles((session.user as { role?: unknown }).role)
@@ -74,7 +74,7 @@ export function hasRole(
           return true
         }
 
-        return router.createUrlTree(redirectTo)
+        return redirectResult(router, redirectTo)
       }),
     )
   }
@@ -82,11 +82,9 @@ export function hasRole(
 
 /**
  * Allows access only when an active organization member exists.
- * Redirects users without an active organization to the specified commands or UrlTree.
+ * Redirects users without an active organization to the specified route.
  */
-export function hasActiveOrganization(
-  redirectTo: GuardRedirect = ['/unauthorized'],
-): () => Observable<UrlTree | boolean> {
+export function hasActiveOrganization(redirectTo: GuardRedirect = ['/unauthorized']): () => Observable<GuardResult> {
   return () => {
     const organization = inject(OrganizationService)
     const router = inject(Router)
@@ -105,7 +103,7 @@ export function hasActiveOrganization(
 export function hasOrganizationRole(
   requiredRoles: string[],
   redirectTo: GuardRedirect = ['/unauthorized'],
-): () => Observable<UrlTree | boolean> {
+): () => Observable<GuardResult> {
   return () => {
     const organization = inject(OrganizationService)
     const router = inject(Router)

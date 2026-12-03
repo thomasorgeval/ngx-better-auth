@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Authentication commands return the session when one was created and expose separate results for sign-up without a session, a second-factor challenge, and OAuth redirection. This also affects the email branch of `UsernameService.signIn` and `GenericOauthService.signIn`.
+- `AuthService.session` is read-only. Use the session status and error signals to distinguish the initial check, an anonymous visitor, and a failed session request.
+- Resource factories accept a caller injector for automatic cleanup and cancel requests when Angular invalidates a load.
+- Guard helpers accept Angular redirect results, and the `canActivate` wrapper accepts native `CanActivateFn` guards.
 
 ### Deprecated
 

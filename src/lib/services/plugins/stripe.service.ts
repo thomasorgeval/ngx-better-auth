@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
@@ -92,9 +92,12 @@ export class StripeService {
     return this.mainService.read<Subscription[]>(() => this.subscription.list({ query: data ?? {} }))
   }
 
-  listResource(params: () => StripeListData | undefined): ResourceRef<Subscription[] | undefined> {
-    return this.mainService.readResourceWithParams<Subscription[], StripeListData | undefined>(params, (data) =>
-      this.subscription.list({ query: data ?? {} }),
+  /** Return `{}` to list without filters or `undefined` to keep the resource idle. */
+  listResource(params: () => StripeListData | undefined, injector?: Injector): ResourceRef<Subscription[] | undefined> {
+    return this.mainService.readResourceWithParams<Subscription[], StripeListData>(
+      params,
+      (query, signal) => this.subscription.list({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 

@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
@@ -74,8 +74,11 @@ export class OrganizationService {
     return this.mainService.read<Organization[]>(() => this.organization.list())
   }
 
-  organizationsResource(): ResourceRef<Organization[] | undefined> {
-    return this.mainService.readResource<Organization[]>(() => this.organization.list())
+  organizationsResource(injector?: Injector): ResourceRef<Organization[] | undefined> {
+    return this.mainService.readResource<Organization[]>(
+      (signal) => this.organization.list({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   /** Pass `organizationId: null` to clear the active organization and receive `null`. */
@@ -88,9 +91,14 @@ export class OrganizationService {
     return this.mainService.read<FullOrganization | null>(() => this.organization.getFullOrganization({ query: data }))
   }
 
-  fullOrganizationResource(params: () => FullOrganizationParams): ResourceRef<FullOrganization | null | undefined> {
-    return this.mainService.readResourceWithParams<FullOrganization | null, FullOrganizationParams>(params, (data) =>
-      this.organization.getFullOrganization({ query: data }),
+  fullOrganizationResource(
+    params: () => FullOrganizationParams | undefined,
+    injector?: Injector,
+  ): ResourceRef<FullOrganization | null | undefined> {
+    return this.mainService.readResourceWithParams<FullOrganization | null, FullOrganizationParams>(
+      params,
+      (query, signal) => this.organization.getFullOrganization({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 
@@ -148,9 +156,14 @@ export class OrganizationService {
     )
   }
 
-  invitationResource(params: () => { id: string }): ResourceRef<InvitationDetails | undefined> {
-    return this.mainService.readResourceWithParams<InvitationDetails, { id: string }>(params, (data) =>
-      this.organization.getInvitation({ query: data }),
+  invitationResource(
+    params: () => { id: string } | undefined,
+    injector?: Injector,
+  ): ResourceRef<InvitationDetails | undefined> {
+    return this.mainService.readResourceWithParams<InvitationDetails, { id: string }>(
+      params,
+      (query, signal) => this.organization.getInvitation({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 
@@ -158,9 +171,14 @@ export class OrganizationService {
     return this.mainService.read<Invitation[]>(() => this.organization.listInvitations({ query: data }))
   }
 
-  invitationsResource(params: () => { organizationId?: string }): ResourceRef<Invitation[] | undefined> {
-    return this.mainService.readResourceWithParams<Invitation[], { organizationId?: string }>(params, (data) =>
-      this.organization.listInvitations({ query: data }),
+  invitationsResource(
+    params: () => { organizationId?: string } | undefined,
+    injector?: Injector,
+  ): ResourceRef<Invitation[] | undefined> {
+    return this.mainService.readResourceWithParams<Invitation[], { organizationId?: string }>(
+      params,
+      (query, signal) => this.organization.listInvitations({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 
@@ -168,8 +186,11 @@ export class OrganizationService {
     return this.mainService.read<Invitation[]>(() => this.organization.listUserInvitations())
   }
 
-  userInvitationsResource(): ResourceRef<Invitation[] | undefined> {
-    return this.mainService.readResource<Invitation[]>(() => this.organization.listUserInvitations())
+  userInvitationsResource(injector?: Injector): ResourceRef<Invitation[] | undefined> {
+    return this.mainService.readResource<Invitation[]>(
+      (signal) => this.organization.listUserInvitations({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   listMembers(
@@ -205,8 +226,11 @@ export class OrganizationService {
     return this.mainService.read<Member>(() => this.organization.getActiveMember())
   }
 
-  activeMemberResource(): ResourceRef<Member | undefined> {
-    return this.mainService.readResource<Member>(() => this.organization.getActiveMember())
+  activeMemberResource(injector?: Injector): ResourceRef<Member | undefined> {
+    return this.mainService.readResource<Member>(
+      (signal) => this.organization.getActiveMember({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   getActiveMemberRole(data?: {
@@ -221,11 +245,12 @@ export class OrganizationService {
 
   activeMemberRoleResource(
     params: () => { userId?: string; organizationId?: string; organizationSlug?: string } | undefined,
+    injector?: Injector,
   ): ResourceRef<{ role: string } | undefined> {
     return this.mainService.readResourceWithParams<
       { role: string },
-      { userId?: string; organizationId?: string; organizationSlug?: string } | undefined
-    >(params, (data) => this.organization.getActiveMemberRole(data ? { query: data } : undefined))
+      { userId?: string; organizationId?: string; organizationSlug?: string }
+    >(params, (query, signal) => this.organization.getActiveMemberRole({ query, fetchOptions: { signal } }), injector)
   }
 
   leave(data: { organizationId?: string }): Observable<void> {
@@ -270,11 +295,13 @@ export class OrganizationService {
   }
 
   rolesResource(
-    params: () => { organizationId?: string } = () => ({}),
+    params: () => { organizationId?: string } | undefined = () => ({}),
+    injector?: Injector,
   ): ResourceRef<OrganizationRoleData[] | undefined> {
     return this.mainService.readResourceWithParams<OrganizationRoleData[], { organizationId?: string }>(
       params,
-      (data) => this.organization.listRoles({ query: data }),
+      (query, signal) => this.organization.listRoles({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 
@@ -305,9 +332,14 @@ export class OrganizationService {
     return this.mainService.read<Team[]>(() => this.organization.listTeams({ query: data }))
   }
 
-  teamsResource(params: () => { organizationId?: string } = () => ({})): ResourceRef<Team[] | undefined> {
-    return this.mainService.readResourceWithParams<Team[], { organizationId?: string }>(params, (data) =>
-      this.organization.listTeams({ query: data }),
+  teamsResource(
+    params: () => { organizationId?: string } | undefined = () => ({}),
+    injector?: Injector,
+  ): ResourceRef<Team[] | undefined> {
+    return this.mainService.readResourceWithParams<Team[], { organizationId?: string }>(
+      params,
+      (query, signal) => this.organization.listTeams({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 
@@ -337,17 +369,25 @@ export class OrganizationService {
     return this.listUserTeams()
   }
 
-  userTeamsResource(): ResourceRef<Team[] | undefined> {
-    return this.mainService.readResource<Team[]>(() => this.organization.listUserTeams())
+  userTeamsResource(injector?: Injector): ResourceRef<Team[] | undefined> {
+    return this.mainService.readResource<Team[]>(
+      (signal) => this.organization.listUserTeams({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   listTeamMembers(data: { teamId: string }): Observable<TeamMember[]> {
     return this.mainService.read<TeamMember[]>(() => this.organization.listTeamMembers({ query: data }))
   }
 
-  teamMembersResource(params: () => { teamId: string }): ResourceRef<TeamMember[] | undefined> {
-    return this.mainService.readResourceWithParams<TeamMember[], { teamId: string }>(params, (data) =>
-      this.organization.listTeamMembers({ query: data }),
+  teamMembersResource(
+    params: () => { teamId: string } | undefined,
+    injector?: Injector,
+  ): ResourceRef<TeamMember[] | undefined> {
+    return this.mainService.readResourceWithParams<TeamMember[], { teamId: string }>(
+      params,
+      (query, signal) => this.organization.listTeamMembers({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 

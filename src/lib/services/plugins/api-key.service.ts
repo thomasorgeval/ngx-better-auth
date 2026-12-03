@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
@@ -102,9 +102,15 @@ export class ApiKeyService {
     return this.mainService.read<ApiKeyListResult>(() => this.apiKey.list({ query: data ?? {} }))
   }
 
-  listResource(params: () => ApiKeyListData | undefined): ResourceRef<ApiKeyListResult | undefined> {
-    return this.mainService.readResourceWithParams<ApiKeyListResult, ApiKeyListData | undefined>(params, (data) =>
-      this.apiKey.list({ query: data ?? {} }),
+  /** Return `{}` to list without filters or `undefined` to keep the resource idle. */
+  listResource(
+    params: () => ApiKeyListData | undefined,
+    injector?: Injector,
+  ): ResourceRef<ApiKeyListResult | undefined> {
+    return this.mainService.readResourceWithParams<ApiKeyListResult, ApiKeyListData>(
+      params,
+      (query, signal) => this.apiKey.list({ query, fetchOptions: { signal } }),
+      injector,
     )
   }
 }

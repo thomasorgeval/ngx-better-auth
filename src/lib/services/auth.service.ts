@@ -1,4 +1,5 @@
-import { computed, inject, Injectable, signal } from '@angular/core'
+import { computed, inject, Injectable } from '@angular/core'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import type { BetterFetchError } from 'better-auth/client'
 import { defer, filter, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
 import { MainService, type PasswordSignInResult } from './main.service'
@@ -7,9 +8,12 @@ import { BetterAuthFetchOptions } from './plugins/captcha.service'
 
 type SessionState = {
   data: { user: User; session: Session } | null
-  error: BetterFetchError | null
+  error: BetterFetchError | Error | null
   isPending: boolean
+  isRefetching: boolean
 }
+
+export type SessionStatus = 'pending' | 'authenticated' | 'unauthenticated' | 'error'
 
 type ProviderRedirect = { url: string; redirect: boolean }
 type IdTokenSignIn = { redirect: false; token: string; user: User; url?: undefined }
@@ -32,61 +36,48 @@ export class AuthService {
 
   private readonly client = this.mainService.authClient
 
-  /**
-   * Current authenticated session
-   */
-  readonly session = signal<{ user: User; session: Session } | null>(null)
+  private readonly sessionUpdates$ = new Observable<SessionState>((subscriber) => {
+    const unsubscribe = this.client.useSession.subscribe((value: SessionState) => subscriber.next(value))
 
-  /**
-   * Whether there is an active session
-   */
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe()
+        return
+      }
+
+      unsubscribe?.unsubscribe?.()
+    }
+  }).pipe(takeUntilDestroyed(), shareReplay({ bufferSize: 1, refCount: true }))
+
+  private readonly sessionSnapshot = toSignal(this.sessionUpdates$, {
+    initialValue: { data: null, error: null, isPending: true, isRefetching: false },
+  })
+
+  /** Current authenticated session, once resolved successfully. */
+  readonly session = computed(() => {
+    const snapshot = this.sessionSnapshot()
+    return snapshot.isPending || snapshot.error ? null : snapshot.data
+  })
+
+  readonly user = computed(() => this.session()?.user ?? null)
   readonly isLoggedIn = computed(() => !!this.session()?.session)
 
-  /**
-   * Observable stream of the session state. Emits only when the session is resolved (not pending).
-   * This is intended for guards and other async operations.
-   */
-  readonly sessionState$!: Observable<{ user: User; session: Session } | null>
+  /** Distinguishes a pending lookup, a resolved session, a guest, and a failed lookup. */
+  readonly sessionStatus = computed<SessionStatus>(() => {
+    const snapshot = this.sessionSnapshot()
+    if (snapshot.isPending) return 'pending'
+    if (snapshot.error) return 'error'
+    return this.isLoggedIn() ? 'authenticated' : 'unauthenticated'
+  })
 
-  constructor() {
-    const useSession$ = new Observable<SessionState>((subscriber) => {
-      const unsubscribe = this.client.useSession.subscribe((value: unknown) => subscriber.next(value as SessionState))
+  readonly sessionError = computed(() => this.sessionSnapshot().error)
+  readonly isSessionRefetching = computed(() => this.sessionSnapshot().isRefetching)
 
-      return () => {
-        if (typeof unsubscribe === 'function') {
-          unsubscribe()
-          return
-        }
-
-        unsubscribe?.unsubscribe?.()
-      }
-    }).pipe(shareReplay(1))
-
-    this.sessionState$ = useSession$.pipe(
-      filter((session) => !session.isPending),
-      map((session) => {
-        if (session.error) {
-          return null
-        }
-        return session.data
-      }),
-    )
-
-    useSession$.subscribe((session) => {
-      if (session.isPending) {
-        this.session.set(null)
-        return
-      }
-      if (session.error) {
-        if (session.error.status !== 401) {
-          console.error('Error fetching session:', session.error)
-        }
-        this.session.set(null)
-        return
-      }
-      this.session.set(session.data)
-    })
-  }
+  /** Emits after the session is resolved. A failed lookup emits `null` for guards. */
+  readonly sessionState$ = this.sessionUpdates$.pipe(
+    filter((snapshot) => !snapshot.isPending),
+    map((snapshot) => (snapshot.error ? null : snapshot.data)),
+  )
 
   /**
    * Asynchronously checks if the user is authenticated.

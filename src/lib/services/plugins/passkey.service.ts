@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { MainService } from '../main.service'
 import { validatePlugin } from '../../utils/validate-plugin'
@@ -39,8 +39,11 @@ export class PasskeyService {
     return this.mainService.read<Passkey[]>(() => this.passkey.listUserPasskeys())
   }
 
-  userPasskeysResource(): ResourceRef<Passkey[] | undefined> {
-    return this.mainService.readResource<Passkey[]>(() => this.passkey.listUserPasskeys())
+  userPasskeysResource(injector?: Injector): ResourceRef<Passkey[] | undefined> {
+    return this.mainService.readResource<Passkey[]>(
+      (signal) => this.passkey.listUserPasskeys({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   deletePasskey(data: { id: string }): Observable<{ status: boolean }> {

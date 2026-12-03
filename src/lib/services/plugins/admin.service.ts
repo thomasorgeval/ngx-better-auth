@@ -1,15 +1,22 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
 
-type UserSearchOperator = 'contains' | 'starts_with' | 'ends_with'
+const userSearchOperators = {
+  contains: 'contains',
+  starts_with: 'starts_with',
+  ends_with: 'ends_with',
+  start_with: 'starts_with',
+  end_with: 'ends_with',
+} as const
 
-type ListUsersQuery = {
+type ListUsersParams = {
   searchValue?: string
   searchField?: 'email' | 'name'
-  searchOperator?: UserSearchOperator
+  /** Use `starts_with` and `ends_with`. Older spellings are accepted for compatibility. */
+  searchOperator?: keyof typeof userSearchOperators
   limit?: number
   offset?: number
   sortBy?: string
@@ -17,11 +24,6 @@ type ListUsersQuery = {
   filterField?: string
   filterValue?: string | number | boolean
   filterOperator?: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte'
-}
-
-type ListUsersParams = Omit<ListUsersQuery, 'searchOperator'> & {
-  /** Use `starts_with` and `ends_with`. Older spellings are accepted for compatibility. */
-  searchOperator?: UserSearchOperator | 'start_with' | 'end_with'
 }
 
 type ListUsersResult = { users: User[]; total: number; limit?: number; offset?: number }
@@ -70,9 +72,14 @@ export class AdminService {
     return this.mainService.read<ListUsersResult>(() => this.requestUsers(data))
   }
 
-  usersResource(params: () => ListUsersParams): ResourceRef<ListUsersResult | undefined> {
-    return this.mainService.readResourceWithParams<ListUsersResult, ListUsersParams>(params, (data) =>
-      this.requestUsers(data),
+  usersResource(
+    params: () => ListUsersParams | undefined,
+    injector?: Injector,
+  ): ResourceRef<ListUsersResult | undefined> {
+    return this.mainService.readResourceWithParams<ListUsersResult, ListUsersParams>(
+      params,
+      (data, signal) => this.requestUsers(data, signal),
+      injector,
     )
   }
 
@@ -80,9 +87,14 @@ export class AdminService {
     return this.mainService.read<{ sessions: Session[] }>(() => this.admin.listUserSessions(data))
   }
 
-  userSessionsResource(params: () => { userId: string }): ResourceRef<{ sessions: Session[] } | undefined> {
-    return this.mainService.readResourceWithParams<{ sessions: Session[] }, { userId: string }>(params, (data) =>
-      this.admin.listUserSessions(data),
+  userSessionsResource(
+    params: () => { userId: string } | undefined,
+    injector?: Injector,
+  ): ResourceRef<{ sessions: Session[] } | undefined> {
+    return this.mainService.readResourceWithParams<{ sessions: Session[] }, { userId: string }>(
+      params,
+      (data, signal) => this.admin.listUserSessions({ ...data, fetchOptions: { signal } }),
+      injector,
     )
   }
 
@@ -140,13 +152,12 @@ export class AdminService {
     return defer(() => this.admin.checkRolePermission(data))
   }
 
-  private requestUsers({ searchOperator, ...filters }: ListUsersParams) {
-    const query: ListUsersQuery = {
+  private requestUsers({ searchOperator, ...filters }: ListUsersParams, signal?: AbortSignal) {
+    const query = {
       ...filters,
-      searchOperator:
-        searchOperator === 'start_with' ? 'starts_with' : searchOperator === 'end_with' ? 'ends_with' : searchOperator,
+      searchOperator: searchOperator && userSearchOperators[searchOperator],
     }
 
-    return this.admin.listUsers({ query })
+    return this.admin.listUsers({ query }, signal && { signal })
   }
 }

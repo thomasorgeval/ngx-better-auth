@@ -134,8 +134,9 @@ import { StripeService } from 'ngx-better-auth/stripe'
 ## 🔄 Real-time Session
 
 ### AuthService keeps the session in sync automatically
-- `session` → a signal with the current session or null
-- `isLoggedIn` → a computed boolean
+- `session` and `user` expose the current session and user as read-only signals.
+- `sessionStatus` distinguishes `pending`, `authenticated`, `unauthenticated`, and `error`. Read `sessionError` for the error and `isSessionRefetching` to see whether a refresh is in progress.
+- `isLoggedIn` gives a boolean. `sessionState$` and `isLoggedIn$()` wait for the initial session check to resolve.
 
 ### Demonstration of usage in a component
 ```ts
@@ -146,23 +147,19 @@ import { inject } from "@angular/core"
     // ...
 })
 export class MyComponent {
-    private readonly authService = inject(AuthService)
-
-    get isLoggedIn() {
-        return this.authService.isLoggedIn()
-    }
-
-    get userName() {
-        return this.authService.session()?.user.name
-    }
+    readonly auth = inject(AuthService)
 }
 ```
+
+Read `auth.user()?.name` and `auth.sessionStatus()` in the template.
 
 ## ⚡ Signal resources for reads
 
 GET/list-style methods keep their existing `Observable` API and also expose Angular `resource` factories for zoneless-friendly templates.
 
 Mutations such as sign in, sign out, update, delete, revoke, invite, and verify still use `Observable` because they are command workflows.
+
+Pass the component's `Injector` as the final argument to tie a resource to the component's lifetime. If omitted, the resource uses the service's injector. Angular cancels the in-flight request when the resource is destroyed or its parameters change.
 
 ### Available resource factories
 
@@ -188,7 +185,7 @@ Mutations such as sign in, sign out, update, delete, revoke, invite, and verify 
 ### Simple read resource
 
 ```ts
-import { Component, inject } from '@angular/core'
+import { Component, Injector, inject } from '@angular/core'
 import { SessionService } from 'ngx-better-auth'
 
 @Component({
@@ -197,7 +194,7 @@ import { SessionService } from 'ngx-better-auth'
 export class SessionsComponent {
     private readonly sessionService = inject(SessionService)
 
-    readonly sessions = this.sessionService.sessionsResource()
+    readonly sessions = this.sessionService.sessionsResource(inject(Injector))
 }
 ```
 
@@ -216,7 +213,7 @@ export class SessionsComponent {
 ### Parameterized read resource
 
 ```ts
-import { Component, inject, signal } from '@angular/core'
+import { Component, Injector, inject, signal } from '@angular/core'
 import { OrganizationService } from 'ngx-better-auth'
 
 @Component({
@@ -227,10 +224,10 @@ export class OrganizationComponent {
 
     readonly organizationId = signal<string | undefined>(undefined)
 
-    readonly organization = this.organizationService.fullOrganizationResource(() => ({
-        organizationId: this.organizationId(),
-        membersLimit: 20,
-    }))
+    readonly organization = this.organizationService.fullOrganizationResource(() => {
+        const organizationId = this.organizationId()
+        return organizationId ? { organizationId, membersLimit: 20 } : undefined
+    }, inject(Injector))
 
     selectOrganization(organizationId: string) {
         this.organizationId.set(organizationId)
@@ -238,7 +235,7 @@ export class OrganizationComponent {
 }
 ```
 
-Call `resource.reload()` after a mutation when you need to refresh a read resource manually.
+Returning `undefined` from the parameters function keeps the resource idle. Return `{}` when the endpoint supports loading with its default filters. Call `resource.reload()` to refresh it after a mutation.
 
 ## 🛡️ Guards
 This library ships with guards to quickly set up route protection.
@@ -248,40 +245,54 @@ This library ships with guards to quickly set up route protection.
 - `redirectLoggedInTo(['/'])` → redirect if already logged in 
 - `hasRole(['admin'], ['/unauthorized'])` → restrict access by role and redirect if not authorized
 - `hasOrganizationRole(['owner', 'admin'], ['/unauthorized'])` → restrict access by active organization role
-- `hasActiveOrganization(['/select-organization'])` → require an active organization member
+- `hasActiveOrganization(['/organization/select'])` → require an active organization member
 
 ### Usage in routes
 ```ts
-import { Routes } from '@angular/router'
-import { canActivate, redirectLoggedInTo, redirectUnauthorizedTo, hasRole, hasOrganizationRole, hasActiveOrganization } from 'ngx-better-auth'
+import type { Routes } from '@angular/router'
+import { redirectLoggedInTo, redirectUnauthorizedTo, hasRole, hasActiveOrganization } from 'ngx-better-auth'
 
 export const routes: Routes = [
   {
     path: '',
     component: SomeComponent,
-    ...canActivate(redirectUnauthorizedTo(['/login']))
+    canActivate: [redirectUnauthorizedTo()]
   },
   {
     path: 'admin',
     component: AdminComponent,
-    ...canActivate(hasRole(['admin'], ['/unauthorized']))
+    canActivate: [hasRole(['admin'])]
   },
   {
     path: 'organization',
     component: OrganizationComponent,
-    ...canActivate(hasOrganizationRole(['owner', 'admin'], ['/unauthorized']))
+    canActivate: [hasActiveOrganization(['/organization/select'])]
   },
   {
     path: 'organization/select',
     component: SelectOrganizationComponent,
-    ...canActivate(hasActiveOrganization(['/select-organization']))
+    canActivate: [redirectUnauthorizedTo()]
   },
   {
     path: 'login',
     component: LoginComponent,
-    ...canActivate(redirectLoggedInTo(['/']))
+    canActivate: [redirectLoggedInTo()]
   }
 ]
+```
+
+For a sign-in redirect that carries the requested URL, build a `RedirectCommand` in a native guard.
+
+```ts
+import { inject } from '@angular/core'
+import { RedirectCommand, Router, type CanActivateFn } from '@angular/router'
+import { redirectUnauthorizedTo } from 'ngx-better-auth'
+
+export const requireSignIn: CanActivateFn = (_route, state) => {
+  const router = inject(Router)
+  const login = router.createUrlTree(['/login'], { queryParams: { returnUrl: state.url } })
+  return redirectUnauthorizedTo(new RedirectCommand(login, { replaceUrl: true }))()
+}
 ```
 
 ## ✅ Validators

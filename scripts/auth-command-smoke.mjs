@@ -6,8 +6,11 @@ import {
   createEnvironmentInjector,
   Injector,
   provideZonelessChangeDetection,
+  runInInjectionContext,
+  signal,
   ɵINJECTOR_SCOPE,
 } from '@angular/core'
+import { RedirectCommand, Router, UrlTree } from '@angular/router'
 import {
   adminClient,
   emailOTPClient,
@@ -25,9 +28,11 @@ import {
   OrganizationService,
   TwoFactorService,
   UsernameService,
+  canActivate,
   provideBetterAuth,
+  redirectUnauthorizedTo,
 } from 'ngx-better-auth'
-import { firstValueFrom, timeout, toArray } from 'rxjs'
+import { firstValueFrom, ReplaySubject, timeout, toArray } from 'rxjs'
 
 const credentials = { email: 'ada@example.com', password: 'password' }
 const user = { id: 'ada', name: 'Ada', email: credentials.email }
@@ -37,12 +42,34 @@ const challenge = { twoFactorRedirect: true, twoFactorMethods: ['totp', 'otp'] }
 const redirect = { url: 'https://provider.example.com/authorize', redirect: false }
 const replies = []
 let finished = false
+let sessionAtom
+let sessionSubscriptions = 0
+let sessionUnsubscriptions = 0
+let sessionStreamCompleted = false
+
+const observeSession = {
+  id: 'observe-session',
+  getActions(_fetch, { atoms }) {
+    sessionAtom = atoms.session
+    const subscribe = sessionAtom.subscribe.bind(sessionAtom)
+    sessionAtom.subscribe = (listener) => {
+      sessionSubscriptions++
+      const unsubscribe = subscribe(listener)
+      return () => {
+        sessionUnsubscriptions++
+        unsubscribe()
+      }
+    }
+    return {}
+  },
+}
 
 const injector = createEnvironmentInjector(
   [
     // The smoke fixture has no bootstrapped Angular application.
     { provide: ɵINJECTOR_SCOPE, useValue: 'root' },
     { provide: HttpClient, useValue: {} },
+    { provide: Router, useValue: {} },
     provideZonelessChangeDetection(),
     provideBetterAuth({
       baseURL: 'https://app.example.com',
@@ -51,6 +78,7 @@ const injector = createEnvironmentInjector(
         emailOTPClient(),
         magicLinkClient(),
         organizationClient(),
+        observeSession,
         twoFactorClient(),
         usernameClient(),
       ],
@@ -72,6 +100,9 @@ const injector = createEnvironmentInjector(
           if (reply.body) {
             assert.deepEqual(JSON.parse(options.body), reply.body)
           }
+          if (reply.handle) {
+            return reply.handle(options)
+          }
           return Response.json(reply.data, { status: reply.status })
         },
       },
@@ -80,8 +111,23 @@ const injector = createEnvironmentInjector(
   Injector.NULL,
 )
 
-function respond(path, data, { status = 200, body, query, method } = {}) {
-  replies.push({ path, data, status, body, query, method })
+function respond(path, data, { status = 200, body, query, method, handle } = {}) {
+  replies.push({ path, data, status, body, query, method, handle })
+}
+
+function pendingResponse(path, body) {
+  const started = new ReplaySubject(1)
+  respond(path, undefined, {
+    method: 'POST',
+    body,
+    handle({ signal }) {
+      started.next(signal)
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    },
+  })
+  return firstValueFrom(started.pipe(timeout(1000)))
 }
 
 function emissions(result) {
@@ -115,6 +161,31 @@ try {
   await app.whenStable()
   assert.deepEqual(usersResource.value(), users)
   usersResource.destroy()
+
+  const resourceInjector = createEnvironmentInjector([], injector)
+  try {
+    const userId = signal(undefined)
+    const sessions = admin.userSessionsResource(() => (userId() ? { userId: userId() } : undefined), resourceInjector)
+    await app.whenStable()
+    assert.equal(sessions.status(), 'idle')
+
+    const firstStarted = pendingResponse('/admin/list-user-sessions', { userId: 'first' })
+    userId.set('first')
+    const firstLoad = await firstStarted
+
+    const secondStarted = pendingResponse('/admin/list-user-sessions', { userId: 'second' })
+    userId.set('second')
+    const secondLoad = await secondStarted
+    assert.equal(firstLoad.aborted, true)
+    assert.equal(secondLoad.aborted, false)
+
+    resourceInjector.destroy()
+    assert.equal(secondLoad.aborted, true)
+  } finally {
+    if (!resourceInjector.destroyed) {
+      resourceInjector.destroy()
+    }
+  }
 
   const organization = { id: 'org-id', name: 'Acme', slug: 'acme', createdAt: new Date('2025-01-01T00:00:00Z') }
   const fullOrganization = {
@@ -153,6 +224,42 @@ try {
   assert.deepEqual(await emissions(magicLink.verify(magicCallback)), [{ data: callbackBody, error: null }])
 
   const auth = injector.get(AuthService)
+  assert.equal(auth.sessionStatus(), 'pending')
+  assert.equal(auth.session(), null)
+  assert.equal(auth.session.set, undefined)
+  auth.sessionState$.subscribe({ complete: () => (sessionStreamCompleted = true) })
+  const firstSession = firstValueFrom(auth.sessionState$.pipe(timeout(1000)))
+  assert.equal(sessionSubscriptions, 1)
+
+  sessionAtom.set({ ...sessionAtom.get(), data: null, error: null, isPending: false })
+  assert.equal(await firstSession, null)
+  assert.equal(auth.sessionStatus(), 'unauthenticated')
+
+  const sessionError = { status: 503, message: 'Session unavailable' }
+  sessionAtom.set({ ...sessionAtom.get(), data: { user, session }, error: sessionError })
+  assert.equal(auth.sessionStatus(), 'error')
+  assert.equal(auth.sessionError(), sessionError)
+  assert.equal(await firstValueFrom(auth.isLoggedIn$()), false)
+
+  const forbidden = new RedirectCommand(new UrlTree(), { replaceUrl: true })
+  const denied = runInInjectionContext(injector, redirectUnauthorizedTo(forbidden))
+  assert.equal(await firstValueFrom(denied), forbidden)
+
+  sessionAtom.set({ ...sessionAtom.get(), data: { user, session }, error: null, isRefetching: true })
+  assert.equal(auth.sessionStatus(), 'authenticated')
+  assert.equal(auth.user(), user)
+  assert.equal(auth.isLoggedIn(), true)
+  assert.equal(auth.isSessionRefetching(), true)
+
+  const route = {}
+  const state = { url: '/organization' }
+  const routeGuard = canActivate((actualRoute, actualState) => {
+    assert.equal(actualRoute, route)
+    assert.equal(actualState, state)
+    return forbidden
+  })
+  assert.equal(routeGuard.canActivate[0](route, state), forbidden)
+
   const emailOtp = injector.get(EmailOtpService)
   const genericOauth = injector.get(GenericOauthService)
   const twoFactor = injector.get(TwoFactorService)
@@ -258,4 +365,6 @@ try {
   injector.destroy()
 }
 
+assert.equal(sessionUnsubscriptions, 1)
+assert.equal(sessionStreamCompleted, true)
 console.log('auth command contracts ok')

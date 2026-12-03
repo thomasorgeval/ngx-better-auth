@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
@@ -54,8 +54,11 @@ export class SsoService {
     return this.mainService.read<{ providers: SsoProvider[] }>(() => this.sso.providers())
   }
 
-  providersResource(): ResourceRef<{ providers: SsoProvider[] } | undefined> {
-    return this.mainService.readResource<{ providers: SsoProvider[] }>(() => this.sso.providers())
+  providersResource(injector?: Injector): ResourceRef<{ providers: SsoProvider[] } | undefined> {
+    return this.mainService.readResource<{ providers: SsoProvider[] }>(
+      (signal) => this.sso.providers({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   getProvider(data: { providerId: string }): Observable<SsoProvider> {

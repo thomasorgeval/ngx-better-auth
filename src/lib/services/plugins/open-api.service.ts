@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { MainService } from '../main.service'
 
 export type OpenAPISchema = {
@@ -19,9 +19,10 @@ export class OpenApiService {
     )
   }
 
-  schemaResource(): ResourceRef<OpenAPISchema | undefined> {
-    return this.mainService.readResource<OpenAPISchema>(() =>
-      this.mainService.authClient.$fetch('/open-api/generate-schema', { method: 'GET' }),
+  schemaResource(injector?: Injector): ResourceRef<OpenAPISchema | undefined> {
+    return this.mainService.readResource<OpenAPISchema>(
+      (signal) => this.mainService.authClient.$fetch('/open-api/generate-schema', { method: 'GET', signal }),
+      injector,
     )
   }
 

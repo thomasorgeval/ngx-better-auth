@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { validatePlugin } from '../../utils/validate-plugin'
 import { Session, User } from '../../models'
@@ -25,8 +25,11 @@ export class MultiSessionService {
     return this.mainService.read<DeviceSession[]>(() => this.multiSession.listDeviceSessions())
   }
 
-  deviceSessionsResource(): ResourceRef<DeviceSession[] | undefined> {
-    return this.mainService.readResource<DeviceSession[]>(() => this.multiSession.listDeviceSessions())
+  deviceSessionsResource(injector?: Injector): ResourceRef<DeviceSession[] | undefined> {
+    return this.mainService.readResource<DeviceSession[]>(
+      (signal) => this.multiSession.listDeviceSessions({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   setActive(data: { sessionToken: string }): Observable<{ user: User; session: Session }> {

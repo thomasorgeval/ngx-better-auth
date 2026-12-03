@@ -291,6 +291,8 @@ void passkey
 `
 
   const typecheck = `
+import type { Injector } from '@angular/core'
+import { RedirectCommand, UrlTree, type CanActivateFn } from '@angular/router'
 import { createAuthClient, type BetterAuthClientOptions } from 'better-auth/client'
 import type { Observable } from 'rxjs'
 import { anonymousClient, emailOTPClient, magicLinkClient, multiSessionClient, oneTapClient, organizationClient, siweClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
@@ -314,6 +316,7 @@ import {
   UsernameService,
   canActivate,
   provideBetterAuth,
+  redirectUnauthorizedTo,
 } from 'ngx-better-auth'
 ${optionalTypeImports}
 
@@ -352,6 +355,7 @@ void exportedSurface
 declare const accountService: AccountService
 declare const adminService: AdminService
 declare const authService: AuthService
+declare const componentInjector: Injector
 declare const emailOtpService: EmailOtpService
 declare const genericOauthService: GenericOauthService
 declare const magicLinkService: MagicLinkService
@@ -377,7 +381,16 @@ accountService.getAccessToken({ accountId: 'account-id' })
 accountService.refreshToken({ useAccountCookie: true })
 accountService.accountInfo({ accountId: 'account-id' })
 adminService.listUsers({ searchOperator: 'starts_with', searchValue: 'ada', limit: 10, offset: 20 })
-adminService.usersResource(() => ({ searchOperator: 'end_with', searchValue: 'example.com' }))
+adminService.usersResource(() => ({ searchOperator: 'end_with', searchValue: 'example.com' }), componentInjector)
+adminService.userSessionsResource(() => undefined, componentInjector)
+authService.user()?.id
+authService.sessionStatus()
+authService.sessionError()
+authService.isSessionRefetching()
+// @ts-expect-error Better Auth owns the session signal.
+authService.session.set(null)
+const signInGuard: CanActivateFn = redirectUnauthorizedTo(new RedirectCommand(new UrlTree()))
+canActivate((route, state) => signInGuard(route, state))
 magicLinkService.verify({ token: 'magic-link-token' }).subscribe(({ data }) => {
   if (data && typeof data === 'object' && 'session' in data) {
     const token: string = data.session.token

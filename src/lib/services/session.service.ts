@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { MainService } from './main.service'
 import { Session } from '../models'
@@ -13,8 +13,11 @@ export class SessionService {
     return this.mainService.read<Session[]>(() => this.client.listSessions())
   }
 
-  sessionsResource(): ResourceRef<Session[] | undefined> {
-    return this.mainService.readResource<Session[]>(() => this.client.listSessions())
+  sessionsResource(injector?: Injector): ResourceRef<Session[] | undefined> {
+    return this.mainService.readResource<Session[]>(
+      (signal) => this.client.listSessions({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   updateSession(data: Record<string, any>): Observable<{ session: Session }> {

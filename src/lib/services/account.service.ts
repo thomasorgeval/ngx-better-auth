@@ -1,4 +1,4 @@
-import { inject, Injectable, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { MainService } from './main.service'
 import { Account, Provider } from '../models'
@@ -51,8 +51,11 @@ export class AccountService {
     return this.mainService.read<Account[]>(() => this.client.listAccounts())
   }
 
-  accountsResource(): ResourceRef<Account[] | undefined> {
-    return this.mainService.readResource<Account[]>(() => this.client.listAccounts())
+  accountsResource(injector?: Injector): ResourceRef<Account[] | undefined> {
+    return this.mainService.readResource<Account[]>(
+      (signal) => this.client.listAccounts({ fetchOptions: { signal } }),
+      injector,
+    )
   }
 
   linkSocial(data: {

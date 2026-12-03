@@ -55,21 +55,25 @@ export class MainService {
     )
   }
 
-  readResource<T>(loader: () => Promise<BetterAuthResponse<T>>): ResourceRef<T | undefined> {
+  readResource<T>(
+    loader: (signal: AbortSignal) => Promise<BetterAuthResponse<T>>,
+    injector = this.injector,
+  ): ResourceRef<T | undefined> {
     return resource({
-      injector: this.injector,
-      loader: async () => this.mapData<T>(await loader()),
+      injector,
+      loader: async ({ abortSignal }) => this.mapData<T>(await loader(abortSignal)),
     })
   }
 
   readResourceWithParams<T, R>(
-    params: () => R,
-    loader: (params: R) => Promise<BetterAuthResponse<T>>,
+    params: () => R | undefined,
+    loader: (params: Exclude<R, undefined>, signal: AbortSignal) => Promise<BetterAuthResponse<T>>,
+    injector = this.injector,
   ): ResourceRef<T | undefined> {
     return resource({
-      injector: this.injector,
+      injector,
       params,
-      loader: async ({ params }) => this.mapData<T>(await loader(params)),
+      loader: async ({ params, abortSignal }) => this.mapData<T>(await loader(params, abortSignal)),
     })
   }
 }

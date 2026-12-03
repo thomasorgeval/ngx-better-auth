@@ -1,12 +1,9 @@
-import { CanActivateFn, UrlTree } from '@angular/router'
-import { Observable } from 'rxjs'
+import type { CanActivateFn } from '@angular/router'
 
-export function canActivate(
-  pipe: () => Observable<boolean | UrlTree> | Promise<boolean | UrlTree> | boolean | UrlTree,
-): {
+export function canActivate(guard: CanActivateFn): {
   canActivate: [CanActivateFn]
 } {
   return {
-    canActivate: [() => pipe()],
+    canActivate: [guard],
   }
 }
