@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict'
 import '@angular/compiler'
 import { Injector, runInInjectionContext } from '@angular/core'
-import { RedirectCommand, Router, UrlTree } from '@angular/router'
+import { DefaultUrlSerializer, RedirectCommand, Router } from '@angular/router'
 import { OrganizationService, hasActiveOrganization, hasOrganizationRole } from 'ngx-better-auth'
 import { firstValueFrom, of, throwError, timeout } from 'rxjs'
 
-const unauthorized = new UrlTree()
-const organizationPicker = new UrlTree()
+const serializer = new DefaultUrlSerializer()
+const organizationPicker = serializer.parse('/organization/select')
 const redirect = new RedirectCommand(organizationPicker, { replaceUrl: true })
 
-async function evaluate(guard, member$, expectedResult, expectedCommands) {
-  const commandsSeen = []
+async function evaluate(guard, member$, expectedResult) {
   const injector = Injector.create({
     providers: [
       { provide: OrganizationService, useValue: { getActiveMember: () => member$ } },
@@ -18,8 +17,7 @@ async function evaluate(guard, member$, expectedResult, expectedCommands) {
         provide: Router,
         useValue: {
           createUrlTree(commands) {
-            commandsSeen.push(commands)
-            return unauthorized
+            return serializer.parse(commands.join('/'))
           },
         },
       },
@@ -28,8 +26,8 @@ async function evaluate(guard, member$, expectedResult, expectedCommands) {
 
   try {
     const result = runInInjectionContext(injector, guard)
-    assert.equal(await firstValueFrom(result.pipe(timeout(1000))), expectedResult)
-    assert.deepEqual(commandsSeen, expectedCommands === undefined ? [] : [expectedCommands])
+    const outcome = await firstValueFrom(result.pipe(timeout(1000)))
+    assert.equal(typeof expectedResult === 'string' ? serializer.serialize(outcome) : outcome, expectedResult)
   } finally {
     injector.destroy()
   }
@@ -40,9 +38,9 @@ for (const role of ['owner', 'admin', ['member', 'admin'], 'member, admin']) {
   await evaluate(hasOrganizationRole(roles), of({ role }), true)
 }
 
-await evaluate(hasOrganizationRole(roles), of({ role: 'member' }), unauthorized, ['/unauthorized'])
-await evaluate(hasOrganizationRole(roles), of(null), unauthorized, ['/unauthorized'])
-await evaluate(hasOrganizationRole(roles, ['/organization/select']), of(null), unauthorized, ['/organization/select'])
+await evaluate(hasOrganizationRole(roles), of({ role: 'member' }), '/unauthorized')
+await evaluate(hasOrganizationRole(roles), of(null), '/unauthorized')
+await evaluate(hasOrganizationRole(roles, ['/organization/select']), of(null), '/organization/select')
 await evaluate(hasOrganizationRole(roles, organizationPicker), of({ role: 'member' }), organizationPicker)
 await evaluate(hasOrganizationRole(roles, redirect), of({ role: 'member' }), redirect)
 await evaluate(hasActiveOrganization(redirect), of({ role: 'member' }), true)

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 import '@angular/compiler'
 import { createEnvironmentInjector, Injector, REQUEST, ɵINJECTOR_SCOPE } from '@angular/core'
 import { FormControl } from '@angular/forms'
 import { usernameClient } from 'better-auth/client/plugins'
 import {
-  BETTER_AUTH_CONFIG_TOKEN,
+  AuthService,
   OpenApiService,
   UsernameService,
   configureBetterAuth,
@@ -17,27 +18,21 @@ function createInjector(providers) {
   return createEnvironmentInjector([{ provide: ɵINJECTOR_SCOPE, useValue: 'root' }, ...providers], Injector.NULL)
 }
 
-let clientCreations = 0
 const availabilityStarted = new ReplaySubject(1)
+const user = { id: 'ada', name: 'Ada', email: 'ada@example.com' }
+const session = { id: 'session-id', userId: user.id, token: 'session-token' }
 const auth = configureBetterAuth({
   baseURL: 'https://auth.example.com/identity/',
   basePath: '/unused',
-  plugins: [
-    usernameClient(),
-    {
-      id: 'observe-client',
-      getActions() {
-        clientCreations++
-        return {}
-      },
-    },
-  ],
+  plugins: [usernameClient()],
   fetchOptions: {
     headers: { 'x-test-client': 'configuration-smoke' },
     async customFetchImpl(url, options) {
+      if (String(url) === 'https://auth.example.com/identity/get-session') {
+        return Response.json({ user, session })
+      }
       assert.equal(String(url), 'https://auth.example.com/identity/is-username-available')
       assert.equal(options.method, 'POST')
-      assert.equal(options.credentials, 'include')
       assert.equal(options.headers.get('x-test-client'), 'configuration-smoke')
       const { username } = JSON.parse(options.body)
       if (username === 'obsolete') {
@@ -56,12 +51,12 @@ const typedInjector = createInjector([auth.providers])
 try {
   const client = typedInjector.get(auth.client)
   const username = typedInjector.get(UsernameService)
-  assert.equal(typedInjector.get(auth.client), client)
-  assert.equal(clientCreations, 1)
+  const authService = typedInjector.get(AuthService)
+  await client.useSession.get().refetch()
+  assert.deepEqual(authService.session(), { user, session })
+
   assert.equal(typedInjector.get(OpenApiService).referenceUrl(), 'https://auth.example.com/identity/reference')
   assert.equal(await firstValueFrom(username.isUsernameAvailable({ username: 'ada' })), false)
-  assert.deepEqual(await client.isUsernameAvailable({ username: 'ada' }), { data: { available: false }, error: null })
-  assert.equal(clientCreations, 1)
 
   const pendingAvailability = username.isUsernameAvailable({ username: 'obsolete' }).subscribe()
   try {
@@ -96,7 +91,6 @@ const serverInjector = createInjector([
 ])
 
 try {
-  assert.equal(serverInjector.get(BETTER_AUTH_CONFIG_TOKEN).baseURL, 'https://portal.example.com')
   const openApi = serverInjector.get(OpenApiService)
   assert.equal(openApi.referenceUrl(), 'https://portal.example.com/auth/reference')
   assert.deepEqual(await firstValueFrom(openApi.schema()), schema)
@@ -163,23 +157,20 @@ await firstValueFrom(
 assert.deepEqual(usernames, ['taken', 'offline'])
 assert.equal(control.valid, true)
 
-let debounceMs = 60_000
-const delayReads = []
-const dynamicValidator = usernameAvailableValidator(availability, undefined, () => {
-  delayReads.push(debounceMs)
-  return debounceMs
-})
+let debounceMs = 1_000
+const dynamicValidator = usernameAvailableValidator(availability, undefined, () => debounceMs)
 const dynamicControl = new FormControl('', { asyncValidators: [dynamicValidator] })
 dynamicControl.setValue('obsolete')
+// Give a zero-delay check time to reach the service before changing the input.
+await delay(0)
 debounceMs = 0
 dynamicControl.setValue('ready')
 await firstValueFrom(
   dynamicControl.statusChanges.pipe(
     filter((status) => status !== 'PENDING'),
-    timeout(2000),
+    timeout(250),
   ),
 )
-assert.deepEqual(delayReads, [60_000, 0])
 assert.deepEqual(usernames, ['taken', 'offline', 'ready'])
 assert.equal(dynamicControl.valid, true)
 

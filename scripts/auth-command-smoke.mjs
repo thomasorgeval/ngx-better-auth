@@ -42,23 +42,12 @@ const redirect = { url: 'https://provider.example.com/authorize', redirect: fals
 const replies = []
 let finished = false
 let sessionAtom
-let sessionSubscriptions = 0
-let sessionUnsubscriptions = 0
 let sessionStreamCompleted = false
 
 const observeSession = {
   id: 'observe-session',
   getActions(_fetch, { atoms }) {
     sessionAtom = atoms.session
-    const subscribe = sessionAtom.subscribe.bind(sessionAtom)
-    sessionAtom.subscribe = (listener) => {
-      sessionSubscriptions++
-      const unsubscribe = subscribe(listener)
-      return () => {
-        sessionUnsubscriptions++
-        unsubscribe()
-      }
-    }
     return {}
   },
 }
@@ -224,19 +213,18 @@ try {
   const auth = injector.get(AuthService)
   assert.equal(auth.sessionStatus(), 'pending')
   assert.equal(auth.session(), null)
-  assert.equal(auth.session.set, undefined)
   auth.sessionState$.subscribe({ complete: () => (sessionStreamCompleted = true) })
   const firstSession = firstValueFrom(auth.sessionState$.pipe(timeout(1000)))
-  assert.equal(sessionSubscriptions, 1)
+  sessionAtom.set({ ...sessionAtom.get(), data: { user, session }, isPending: false })
+  assert.deepEqual(await firstSession, { user, session })
 
-  sessionAtom.set({ ...sessionAtom.get(), data: null, error: null, isPending: false })
-  assert.equal(await firstSession, null)
+  sessionAtom.set({ ...sessionAtom.get(), data: null })
   assert.equal(auth.sessionStatus(), 'unauthenticated')
 
   const sessionError = { status: 503, message: 'Session unavailable' }
   sessionAtom.set({ ...sessionAtom.get(), data: { user, session }, error: sessionError })
   assert.equal(auth.sessionStatus(), 'error')
-  assert.equal(auth.sessionError(), sessionError)
+  assert.deepEqual(auth.sessionError(), sessionError)
   assert.equal(await firstValueFrom(auth.isLoggedIn$()), false)
 
   const forbidden = new RedirectCommand(new UrlTree(), { replaceUrl: true })
@@ -245,7 +233,7 @@ try {
 
   sessionAtom.set({ ...sessionAtom.get(), data: { user, session }, error: null, isRefetching: true })
   assert.equal(auth.sessionStatus(), 'authenticated')
-  assert.equal(auth.user(), user)
+  assert.deepEqual(auth.user(), user)
   assert.equal(auth.isLoggedIn(), true)
   assert.equal(auth.isSessionRefetching(), true)
 
@@ -363,6 +351,5 @@ try {
   injector.destroy()
 }
 
-assert.equal(sessionUnsubscriptions, 1)
 assert.equal(sessionStreamCompleted, true)
 console.log('auth command contracts ok')

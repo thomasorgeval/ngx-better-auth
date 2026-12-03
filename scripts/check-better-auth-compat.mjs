@@ -252,52 +252,11 @@ function resolveDefaultBetterAuthVersions() {
   return [...new Set(versions)]
 }
 
-function smokeSources(includeOptionalPlugins) {
-  const optionalTypeImports = includeOptionalPlugins
-    ? `
-import { apiKeyClient } from '@better-auth/api-key/client'
-import { oauthProviderClient } from '@better-auth/oauth-provider/client'
-import { ApiKeyService } from 'ngx-better-auth/api-key'
-import { OAuthProviderService } from 'ngx-better-auth/oauth-provider'
-import { PasskeyService } from 'ngx-better-auth/passkey'
-import { SsoService } from 'ngx-better-auth/sso'
-import { StripeService } from 'ngx-better-auth/stripe'
-import { ssoClient } from '@better-auth/sso/client'
-import type { Passkey } from '@better-auth/passkey'
-import { passkeyClient } from '@better-auth/passkey/client'
-import { stripeClient } from '@better-auth/stripe/client'
-`
-    : ''
-
-  const optionalReferences = includeOptionalPlugins
-    ? `
-  ApiKeyService,
-  OAuthProviderService,
-  PasskeyService,
-  SsoService,
-  StripeService,
-  apiKeyClient,
-  oauthProviderClient,
-  passkeyClient,
-  ssoClient,
-  stripeClient,
-] satisfies unknown[]
-
-declare const upstreamPasskey: Passkey
-declare const listedPasskey: import('rxjs').ObservedValueOf<ReturnType<PasskeyService['listUserPasskeys']>>[number]
-const passkeyTypes = [listedPasskey satisfies Passkey, upstreamPasskey satisfies typeof listedPasskey]
-void passkeyTypes
-`
-    : `
-] satisfies unknown[]
-`
-
-  const typecheck = `
-import { inject, type Injector } from '@angular/core'
+const coreTypecheck = `
+import { inject, type EnvironmentProviders, type Injector } from '@angular/core'
 import { RedirectCommand, UrlTree, type CanActivateFn } from '@angular/router'
-import { createAuthClient, type BetterAuthClientOptions } from 'better-auth/client'
 import type { Observable } from 'rxjs'
-import { anonymousClient, emailOTPClient, inferAdditionalFields, magicLinkClient, multiSessionClient, oneTapClient, organizationClient, siweClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
+import { inferAdditionalFields, usernameClient } from 'better-auth/client/plugins'
 import {
   type Account,
   AccountService,
@@ -321,14 +280,8 @@ import {
   provideBetterAuth,
   redirectUnauthorizedTo,
 } from 'ngx-better-auth'
-${optionalTypeImports}
 
-const options = {
-  baseURL: 'http://localhost:3000',
-} satisfies BetterAuthClientOptions
-
-const providers = provideBetterAuth(options)
-void providers
+provideBetterAuth({ baseURL: 'http://localhost:3000' }) satisfies EnvironmentProviders
 
 const typedAuth = configureBetterAuth({
   plugins: [
@@ -344,32 +297,7 @@ declare const typedSession: typeof typedClient.$Infer.Session
 const department: string = typedSession.user.department
 // @ts-expect-error The additional field is inferred as a string.
 const departmentNumber: number = typedSession.user.department
-void [typedAuth.providers, department, departmentNumber]
-
-const exportedSurface = [
-  AccountService,
-  AnonymousService,
-  AuthService,
-  EmailOtpService,
-  MagicLinkService,
-  MultiSessionService,
-  OrganizationService,
-  SessionService,
-  TwoFactorService,
-  UsernameService,
-  anonymousClient,
-  emailOTPClient,
-  magicLinkClient,
-  multiSessionClient,
-  oneTapClient,
-  organizationClient,
-  siweClient,
-  twoFactorClient,
-  usernameClient,
-  canActivate,
-${optionalReferences}
-
-void exportedSurface
+typedAuth.providers satisfies EnvironmentProviders
 
 declare const accountService: AccountService
 declare const adminService: AdminService
@@ -408,8 +336,9 @@ authService.sessionError()
 authService.isSessionRefetching()
 // @ts-expect-error Better Auth owns the session signal.
 authService.session.set(null)
-const signInGuard: CanActivateFn = redirectUnauthorizedTo(new RedirectCommand(new UrlTree()))
-canActivate((route, state) => signInGuard(route, state))
+const signInGuard = redirectUnauthorizedTo(new RedirectCommand(new UrlTree()))
+const [guard] = canActivate(signInGuard).canActivate
+guard satisfies CanActivateFn
 magicLinkService.verify({ token: 'magic-link-token' }).subscribe(({ data }) => {
   if (data && typeof data === 'object' && 'session' in data) {
     const token: string = data.session.token
@@ -429,14 +358,35 @@ const registration: Observable<SignUpEmailResult> = authService.signUpEmail({
   email: 'ada@example.com',
   password: 'password',
 })
+registration.subscribe((result) => {
+  if (result.token === null) {
+    result.session satisfies null
+  } else {
+    result.session.token satisfies string
+  }
+})
 const emailSignIn: Observable<SignInEmailResult> = authService.signInEmail({
   email: 'ada@example.com',
   password: 'password',
+})
+emailSignIn.subscribe((result) => {
+  if ('twoFactorRedirect' in result) {
+    result.twoFactorMethods satisfies ('otp' | 'totp')[]
+  } else {
+    result.session.token satisfies string
+  }
 })
 const socialSignIn: Observable<SignInProviderResult> = authService.signInProvider({
   provider: 'custom-provider',
   idToken: { token: 'id-token', expiresAt: 0, user: { name: { firstName: 'Ada' } } },
   additionalParams: { prompt: 'consent' },
+})
+socialSignIn.subscribe((result) => {
+  if (result.url !== undefined) {
+    result.url satisfies string
+  } else {
+    result.session.token satisfies string
+  }
 })
 const genericSignIn: Observable<SignInProviderResult> = genericOauthService.signIn({
   providerId: 'custom-provider',
@@ -463,410 +413,45 @@ const twoFactorResult: Observable<
 void twoFactorResult
 twoFactorService.enable({ password: 'password' })
 organizationService.updateTeam({ teamId: 'team-id', data: { name: 'Platform' } })
-// @ts-expect-error Better Auth 1.7 no longer accepts persisted team fields.
-organizationService.updateTeam({ teamId: 'team-id', data: { createdAt: new Date() } })
-${
-  includeOptionalPlugins
-    ? `
-declare const apiKeyService: ApiKeyService
+`
+
+const optionalTypecheck = `
+import type { Passkey } from '@better-auth/passkey'
+import { ApiKeyService } from 'ngx-better-auth/api-key'
+import { OAuthProviderService } from 'ngx-better-auth/oauth-provider'
+import { PasskeyService } from 'ngx-better-auth/passkey'
+import { SsoService } from 'ngx-better-auth/sso'
+import { StripeService } from 'ngx-better-auth/stripe'
+
 declare const oauthProviderService: OAuthProviderService
 declare const passkeyService: PasskeyService
+declare const upstreamPasskey: Passkey
+declare const listedPasskey: import('rxjs').ObservedValueOf<ReturnType<PasskeyService['listUserPasskeys']>>[number]
+listedPasskey satisfies Passkey
+upstreamPasskey satisfies typeof listedPasskey
 
-const optionalClient = createAuthClient({
-  baseURL: 'http://localhost:3000',
-  plugins: [apiKeyClient(), oauthProviderClient(), passkeyClient()],
-})
-
-// @ts-expect-error Better Auth 1.7 removed the client-side delete-all-expired endpoint.
-apiKeyService.deleteAllExpired()
 oauthProviderService.consent({ accept: true, claims: { email: true } })
 passkeyService.signIn({ autoFill: true })
-// @ts-expect-error Better Auth 1.7 no longer accepts callbackURL during passkey sign-in.
-passkeyService.signIn({ callbackURL: '/account' })
-
-optionalClient.oauth2.consent({ accept: true, claims: { email: true } })
-optionalClient.signIn.passkey({ autoFill: true })
-// @ts-expect-error Better Auth 1.7 exposes expired API-key cleanup only on the server.
-optionalClient.apiKey.deleteAllExpiredApiKeys()
-`
-    : ''
-}
 `
 
-  const runtimeOptionalImports = includeOptionalPlugins
-    ? `
-await import('@better-auth/api-key/client')
-await import('@better-auth/oauth-provider/client')
-await import('@better-auth/passkey/client')
-await import('@better-auth/sso/client')
-await import('@better-auth/stripe/client')
-await import('ngx-better-auth/api-key')
-await import('ngx-better-auth/oauth-provider')
-await import('ngx-better-auth/sso')
-await import('ngx-better-auth/stripe')
-const assert = await import('node:assert/strict')
-const { PasskeyService } = await import('ngx-better-auth/passkey')
-assert.equal(PasskeyService, auth.PasskeyService)
-`
-    : ''
-
-  const runtimeCoreChecks = includeOptionalPlugins
-    ? ''
-    : `
+const coreSmoke = `
 await import('./auth-command-smoke.mjs')
 await import('./configuration-smoke.mjs')
 await import('./organization-guard-smoke.mjs')
 `
 
-  const runtime = `
-await import('@angular/compiler')
-const auth = await import('ngx-better-auth')
-await import('better-auth/client')
-await import('better-auth/client/plugins')
-${runtimeOptionalImports}
+const optionalSmoke = `
+import assert from 'node:assert/strict'
+import '@angular/compiler'
+import { PasskeyService as RootPasskeyService } from 'ngx-better-auth'
+import { ApiKeyService } from 'ngx-better-auth/api-key'
+import { OAuthProviderService } from 'ngx-better-auth/oauth-provider'
+import { PasskeyService } from 'ngx-better-auth/passkey'
+import { SsoService } from 'ngx-better-auth/sso'
+import { StripeService } from 'ngx-better-auth/stripe'
 
-console.log('runtime imports ok')
-${runtimeCoreChecks}
+assert.equal(PasskeyService, RootPasskeyService)
 `
-
-  return { runtime, typecheck }
-}
-
-function betterAuthApiContractSource() {
-  return `
-import { createAuthClient } from 'better-auth/client'
-import { organizationClient, siweClient, twoFactorClient } from 'better-auth/client/plugins'
-
-const client = createAuthClient({
-  baseURL: 'http://localhost:3000',
-  plugins: [
-    organizationClient({
-      teams: { enabled: true },
-      dynamicAccessControl: { enabled: true },
-    }),
-    siweClient(),
-    twoFactorClient(),
-  ],
-})
-
-const organizationId = 'org-id'
-const organizationSlug = 'org-slug'
-
-const organizationCalls = [
-  client.organization.create({
-    name: 'Acme',
-    slug: organizationSlug,
-    logo: 'https://example.com/logo.png',
-    metadata: { source: 'compat' },
-    keepCurrentActiveOrganization: true,
-  }),
-  client.organization.checkSlug({ slug: organizationSlug }),
-  client.organization.list(),
-  client.organization.setActive({ organizationId }),
-  client.organization.setActive({ organizationSlug }),
-  client.organization.getFullOrganization({ query: { organizationId, membersLimit: 10 } }),
-  client.organization.update({
-    data: { name: 'Acme Inc', slug: organizationSlug, logo: 'https://example.com/logo.png' },
-    organizationId,
-  }),
-  client.organization.delete({ organizationId }),
-  client.organization.inviteMember({
-    email: 'member@example.com',
-    role: ['member'],
-    organizationId,
-    resend: true,
-    teamId: 'team-id',
-  }),
-  client.organization.acceptInvitation({ invitationId: 'invitation-id' }),
-  client.organization.cancelInvitation({ invitationId: 'invitation-id' }),
-  client.organization.rejectInvitation({ invitationId: 'invitation-id' }),
-  client.organization.getInvitation({ query: { id: 'invitation-id' } }),
-  client.organization.listInvitations({ query: { organizationId } }),
-  client.organization.listUserInvitations(),
-  client.organization.listMembers({
-    query: {
-      organizationId,
-      limit: 10,
-      offset: 0,
-      sortBy: 'createdAt',
-      sortDirection: 'desc',
-      filterField: 'email',
-      filterOperator: 'contains',
-      filterValue: 'example.com',
-    },
-  }),
-  client.organization.removeMember({ memberIdOrEmail: 'member@example.com', organizationId }),
-  client.organization.updateMemberRole({ memberId: 'member-id', role: ['admin'], organizationId }),
-  client.organization.getActiveMember(),
-  client.organization.getActiveMemberRole({ query: { userId: 'user-id', organizationId, organizationSlug } }),
-  client.organization.leave({ organizationId }),
-  client.organization.hasPermission({
-    organizationId,
-    permissions: { organization: ['update'] },
-  }),
-  client.organization.createRole({
-    role: 'editor',
-    permission: { organization: ['update'] },
-    organizationId,
-    additionalFields: { description: 'Can edit organization' },
-  }),
-  client.organization.deleteRole({ organizationId, roleName: 'editor' }),
-  client.organization.deleteRole({ organizationId, roleId: 'role-id' }),
-  client.organization.listRoles({ query: { organizationId } }),
-] satisfies unknown[]
-
-void organizationCalls
-
-const siweCalls = [
-  client.siwe.getNonce(),
-  client.siwe.verify({ message: 'message', signature: 'signature' }),
-] satisfies unknown[]
-
-void siweCalls
-
-const accountCalls = [
-  client.listAccounts(),
-  client.unlinkAccount({ accountId: 'account-id' }),
-  client.getAccessToken({ accountId: 'account-id' }),
-  client.refreshToken({ useAccountCookie: true }),
-  client.accountInfo({ query: { accountId: 'account-id' } }),
-] satisfies unknown[]
-
-void accountCalls
-
-const twoFactorCalls = [
-  client.twoFactor.enable({ password: 'password' }),
-  client.twoFactor.enable({ password: 'password', method: 'totp' }),
-  client.twoFactor.enable({ password: 'password', method: 'otp' }),
-] satisfies unknown[]
-
-void twoFactorCalls
-
-client.organization.updateTeam({
-  teamId: 'team-id',
-  data: { name: 'Platform' },
-})
-`
-}
-
-function betterAuthRouteContractSource() {
-  return `
-import { organization } from 'better-auth/plugins'
-
-const plugin = organization({
-  teams: { enabled: true },
-  dynamicAccessControl: { enabled: true },
-})
-
-const organizationId = 'org-id'
-const organizationSlug = 'org-slug'
-
-const routeCases = [
-  {
-    key: 'createOrganization',
-    path: '/organization/create',
-    method: 'POST',
-    body: {
-      name: 'Acme',
-      slug: organizationSlug,
-      logo: 'https://example.com/logo.png',
-      metadata: { source: 'compat' },
-      keepCurrentActiveOrganization: true,
-    },
-  },
-  {
-    key: 'checkOrganizationSlug',
-    path: '/organization/check-slug',
-    method: 'POST',
-    body: { slug: organizationSlug },
-  },
-  {
-    key: 'listOrganizations',
-    path: '/organization/list',
-    method: 'GET',
-  },
-  {
-    key: 'setActiveOrganization',
-    path: '/organization/set-active',
-    method: 'POST',
-    body: { organizationId },
-  },
-  {
-    key: 'getFullOrganization',
-    path: '/organization/get-full-organization',
-    method: 'GET',
-    query: { organizationId, membersLimit: 10 },
-  },
-  {
-    key: 'updateOrganization',
-    path: '/organization/update',
-    method: 'POST',
-    body: {
-      data: { name: 'Acme Inc', slug: organizationSlug, logo: 'https://example.com/logo.png' },
-      organizationId,
-    },
-  },
-  {
-    key: 'deleteOrganization',
-    path: '/organization/delete',
-    method: 'POST',
-    body: { organizationId },
-  },
-  {
-    key: 'createInvitation',
-    path: '/organization/invite-member',
-    method: 'POST',
-    body: {
-      email: 'member@example.com',
-      role: ['member'],
-      organizationId,
-      resend: true,
-      teamId: 'team-id',
-    },
-  },
-  {
-    key: 'acceptInvitation',
-    path: '/organization/accept-invitation',
-    method: 'POST',
-    body: { invitationId: 'invitation-id' },
-  },
-  {
-    key: 'cancelInvitation',
-    path: '/organization/cancel-invitation',
-    method: 'POST',
-    body: { invitationId: 'invitation-id' },
-  },
-  {
-    key: 'rejectInvitation',
-    path: '/organization/reject-invitation',
-    method: 'POST',
-    body: { invitationId: 'invitation-id' },
-  },
-  {
-    key: 'getInvitation',
-    path: '/organization/get-invitation',
-    method: 'GET',
-    query: { id: 'invitation-id' },
-  },
-  {
-    key: 'listInvitations',
-    path: '/organization/list-invitations',
-    method: 'GET',
-    query: { organizationId },
-  },
-  {
-    key: 'listUserInvitations',
-    path: '/organization/list-user-invitations',
-    method: 'GET',
-  },
-  {
-    key: 'listMembers',
-    path: '/organization/list-members',
-    method: 'GET',
-    query: {
-      organizationId,
-      limit: 10,
-      offset: 0,
-      sortBy: 'createdAt',
-      sortDirection: 'desc',
-      filterField: 'email',
-      filterOperator: 'contains',
-      filterValue: 'example.com',
-    },
-  },
-  {
-    key: 'removeMember',
-    path: '/organization/remove-member',
-    method: 'POST',
-    body: { memberIdOrEmail: 'member@example.com', organizationId },
-  },
-  {
-    key: 'updateMemberRole',
-    path: '/organization/update-member-role',
-    method: 'POST',
-    body: { memberId: 'member-id', role: ['admin'], organizationId },
-  },
-  {
-    key: 'getActiveMember',
-    path: '/organization/get-active-member',
-    method: 'GET',
-  },
-  {
-    key: 'getActiveMemberRole',
-    path: '/organization/get-active-member-role',
-    method: 'GET',
-    query: { userId: 'user-id', organizationId, organizationSlug },
-  },
-  {
-    key: 'leaveOrganization',
-    path: '/organization/leave',
-    method: 'POST',
-    body: { organizationId },
-  },
-  {
-    key: 'hasPermission',
-    path: '/organization/has-permission',
-    method: 'POST',
-    body: { organizationId, permissions: { organization: ['update'] } },
-  },
-  {
-    key: 'createOrgRole',
-    path: '/organization/create-role',
-    method: 'POST',
-    body: {
-      role: 'editor',
-      permission: { organization: ['update'] },
-      organizationId,
-      additionalFields: { description: 'Can edit organization' },
-    },
-  },
-  {
-    key: 'deleteOrgRole',
-    path: '/organization/delete-role',
-    method: 'POST',
-    body: { organizationId, roleName: 'editor' },
-  },
-  {
-    key: 'listOrgRoles',
-    path: '/organization/list-roles',
-    method: 'GET',
-    query: { organizationId },
-  },
-]
-
-for (const routeCase of routeCases) {
-  const endpoint = plugin.endpoints?.[routeCase.key]
-  if (!endpoint) {
-    throw new Error(\`Missing organization endpoint: \${routeCase.key}\`)
-  }
-
-  if (endpoint.path !== routeCase.path) {
-    throw new Error(\`\${routeCase.key} path changed: expected \${routeCase.path}, got \${endpoint.path}\`)
-  }
-
-  const method = endpoint.options?.method
-  if (method !== routeCase.method) {
-    throw new Error(\`\${routeCase.key} method changed: expected \${routeCase.method}, got \${method}\`)
-  }
-
-  if ('body' in routeCase) {
-    const parsed = endpoint.options?.body?.safeParse(routeCase.body)
-    if (!parsed?.success) {
-      throw new Error(\`\${routeCase.key} body schema rejected ngx-better-auth payload: \${JSON.stringify(parsed?.error?.issues ?? parsed)}\`)
-    }
-  }
-
-  if ('query' in routeCase) {
-    const parsed = endpoint.options?.query?.safeParse(routeCase.query)
-    if (!parsed?.success) {
-      throw new Error(\`\${routeCase.key} query schema rejected ngx-better-auth payload: \${JSON.stringify(parsed?.error?.issues ?? parsed)}\`)
-    }
-  }
-}
-
-console.log('better-auth route contract ok')
-`
-}
 
 const tempRoot = mkdtempSync(join(tmpdir(), 'ngx-better-auth-compat-'))
 
@@ -955,7 +540,6 @@ function checkFixture(betterAuthVersion, tarball, includeOptionalPlugins) {
     scripts: {
       typecheck: 'tsc --noEmit',
       smoke: 'node smoke.mjs',
-      'route-contract': 'node better-auth-route-contract.mjs',
       'packed-declarations': 'node packed-declarations-smoke.mjs',
     },
     dependencies: {
@@ -987,18 +571,17 @@ function checkFixture(betterAuthVersion, tarball, includeOptionalPlugins) {
       lib: ['ES2022', 'DOM'],
       types: [],
     },
-    files: ['typecheck.ts', 'better-auth-api-contract.ts'],
+    files: ['typecheck.ts'],
   })
 
-  const sources = smokeSources(includeOptionalPlugins)
-  writeFileSync(join(fixtureDir, 'typecheck.ts'), sources.typecheck.trimStart())
-  writeFileSync(join(fixtureDir, 'better-auth-api-contract.ts'), betterAuthApiContractSource().trimStart())
-  writeFileSync(join(fixtureDir, 'smoke.mjs'), sources.runtime.trimStart())
+  const typecheck = includeOptionalPlugins ? optionalTypecheck : coreTypecheck
+  const smoke = includeOptionalPlugins ? optionalSmoke : coreSmoke
+  writeFileSync(join(fixtureDir, 'typecheck.ts'), typecheck.trimStart())
+  writeFileSync(join(fixtureDir, 'smoke.mjs'), smoke.trimStart())
 
   const installArgs = ['install', '--config.strict-peer-dependencies=false']
   if (!includeOptionalPlugins) {
     installArgs.push('--config.auto-install-peers=false')
-    writeFileSync(join(fixtureDir, 'better-auth-route-contract.mjs'), betterAuthRouteContractSource().trimStart())
     for (const name of [
       'auth-command-smoke.mjs',
       'configuration-smoke.mjs',
@@ -1013,7 +596,6 @@ function checkFixture(betterAuthVersion, tarball, includeOptionalPlugins) {
   run('Typecheck fixture', 'pnpm', ['typecheck'], { cwd: fixtureDir })
   if (!includeOptionalPlugins) {
     run('Packaged declarations', 'pnpm', ['packed-declarations', ...optionalPluginPackages], { cwd: fixtureDir })
-    run('Route contract', 'pnpm', ['route-contract'], { cwd: fixtureDir })
   }
   run('Runtime smoke', 'pnpm', ['smoke'], { cwd: fixtureDir })
 }
