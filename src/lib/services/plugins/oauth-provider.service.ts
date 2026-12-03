@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 export interface OAuthProviderRedirectResult {
@@ -16,7 +15,7 @@ export class OAuthProviderService {
 
   constructor() {
     const client = this.mainService.authClient as { oauth2?: any }
-    validatePlugin(client, 'oauth2')
+    this.mainService.validatePlugin('oauth-provider-client')
     this.oauth2 = client.oauth2
   }
 

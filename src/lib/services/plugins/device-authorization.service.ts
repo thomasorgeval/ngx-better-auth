@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 export interface DeviceCodeResponse {
@@ -32,7 +31,7 @@ export class DeviceAuthorizationService {
 
   constructor() {
     const client = this.mainService.authClient as { device?: any }
-    validatePlugin(client, 'device')
+    this.mainService.validatePlugin('device-authorization')
     this.device = client.device
   }
 

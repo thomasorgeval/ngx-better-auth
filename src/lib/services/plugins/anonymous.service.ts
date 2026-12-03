@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, filter, map, Observable, switchMap } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { Session, User } from '../../models'
 import { MainService } from '../main.service'
 import { AuthService } from '../auth.service'
@@ -11,7 +10,7 @@ export class AnonymousService {
   private readonly authService = inject(AuthService)
 
   constructor() {
-    validatePlugin(this.mainService.authClient, 'deleteAnonymousUser')
+    this.mainService.validatePlugin('anonymous')
   }
 
   signIn(): Observable<{ user: User; session: Session }> {

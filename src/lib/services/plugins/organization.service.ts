@@ -1,6 +1,5 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import type {
   Organization,
@@ -48,7 +47,7 @@ export class OrganizationService {
 
   constructor() {
     const client = this.mainService.authClient as { organization?: any }
-    validatePlugin(client, 'organization')
+    this.mainService.validatePlugin('organization')
     this.organization = client.organization
   }
 

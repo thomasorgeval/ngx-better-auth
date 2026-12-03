@@ -28,7 +28,10 @@ export class UsernameService {
 
   /** Returns the authenticated session or the two-factor challenge to complete. */
   signInUsername(data: { username: string; password: string; rememberMe?: boolean }): Observable<SignInUsernameResult> {
-    return this.mainService.signInWithPassword(() => this.username.signIn.username(data))
+    return this.mainService.signInWithPassword(() => {
+      this.mainService.validatePlugin('username')
+      return this.username.signIn.username(data)
+    })
   }
 
   isUsernameAvailable({
@@ -43,8 +46,9 @@ export class UsernameService {
       const request = new AbortController()
       const signal = fetchOptions?.signal ? AbortSignal.any([request.signal, fetchOptions.signal]) : request.signal
       return this.mainService
-        .read<{ available: boolean }>(() =>
-          client.isUsernameAvailable({ username, fetchOptions: { ...fetchOptions, signal } }),
+        .read<{ available: boolean }>(
+          () => client.isUsernameAvailable({ username, fetchOptions: { ...fetchOptions, signal } }),
+          fetchOptions,
         )
         .pipe(
           map(({ available }) => available),

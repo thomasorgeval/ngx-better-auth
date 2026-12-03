@@ -3,10 +3,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import '@angular/compiler'
 import { createEnvironmentInjector, Injector, REQUEST, ɵINJECTOR_SCOPE } from '@angular/core'
 import { FormControl } from '@angular/forms'
-import { usernameClient } from 'better-auth/client/plugins'
+import { adminClient, usernameClient } from 'better-auth/client/plugins'
 import {
+  AdminService,
   AuthService,
+  BearerService,
+  MagicLinkService,
   OpenApiService,
+  SessionService,
   UsernameService,
   configureBetterAuth,
   provideBetterAuth,
@@ -57,6 +61,7 @@ try {
 
   assert.equal(typedInjector.get(OpenApiService).referenceUrl(), 'https://auth.example.com/identity/reference')
   assert.equal(await firstValueFrom(username.isUsernameAvailable({ username: 'ada' })), false)
+  assert.throws(() => typedInjector.get(AdminService), /client plugin 'admin-client' is required/)
 
   const pendingAvailability = username.isUsernameAvailable({ username: 'obsolete' }).subscribe()
   try {
@@ -123,6 +128,180 @@ try {
   assert.deepEqual(await firstValueFrom(openApi.schema()), schema)
 } finally {
   overrideInjector.destroy()
+}
+
+const scopedSession = { ...session, id: 'scoped-session' }
+const routeOptions = {
+  baseURL: 'https://route.example.com',
+  basePath: '/auth',
+  plugins: [adminClient()],
+  fetchOptions: {
+    async customFetchImpl(url) {
+      switch (String(url)) {
+        case 'https://route.example.com/auth/get-session':
+          return Response.json({ user, session: scopedSession })
+        case 'https://route.example.com/auth/list-sessions':
+          return Response.json([scopedSession])
+        case 'https://route.example.com/auth/admin/list-users':
+          return Response.json({ users: [user], total: 1 })
+        default:
+          assert.fail(`Unexpected route auth request ${url}`)
+      }
+    },
+  },
+}
+const scopedAuth = configureBetterAuth(routeOptions)
+const parent = createInjector([auth.providers])
+try {
+  const parentClient = parent.get(auth.client)
+  await parentClient.useSession.get().refetch()
+  for (const providers of [scopedAuth.providers, provideBetterAuth(routeOptions)]) {
+    const route = createEnvironmentInjector([providers, AdminService], parent)
+    try {
+      const localSession = route.get(SessionService)
+      assert.notEqual(localSession, parent.get(SessionService))
+      assert.deepEqual(await firstValueFrom(localSession.listSessions()), [scopedSession])
+      assert.deepEqual(await firstValueFrom(route.get(AdminService).listUsers({})), { users: [user], total: 1 })
+      if (providers === scopedAuth.providers) {
+        await route.get(scopedAuth.client).useSession.get().refetch()
+        assert.deepEqual(route.get(AuthService).session(), { user, session: scopedSession })
+      }
+      assert.deepEqual(parent.get(AuthService).session(), { user, session })
+    } finally {
+      route.destroy()
+    }
+  }
+} finally {
+  parent.destroy()
+}
+
+const schemaWithEnvelopeKeys = { ...schema, data: 'extension data', error: 'extension error' }
+const passwordReset = { status: true }
+const reportedPayloads = []
+const throwAuth = configureBetterAuth({
+  baseURL: 'https://auth.example.com',
+  fetchOptions: {
+    throw: true,
+    onSuccess({ data }) {
+      reportedPayloads.push(data)
+    },
+    async customFetchImpl(url, options) {
+      switch (new URL(url).pathname) {
+        case '/api/auth/list-sessions':
+          return Response.json([session])
+        case '/api/auth/open-api/generate-schema':
+          return Response.json(schemaWithEnvelopeKeys)
+        case '/api/auth/get-session':
+          return Response.json(null)
+        case '/api/auth/magic-link/verify':
+          return Response.json({ user, session, token: session.token })
+        case '/api/auth/request-password-reset':
+          assert.equal(options.throw, false)
+          return Response.json(passwordReset)
+        default:
+          assert.fail(`Unexpected throw-mode request ${url}`)
+      }
+    },
+  },
+})
+const throwInjector = createInjector([throwAuth.providers])
+try {
+  const client = throwInjector.get(throwAuth.client)
+  assert.deepEqual(await client.listSessions(), [session])
+  assert.deepEqual(await firstValueFrom(throwInjector.get(SessionService).listSessions()), [session])
+  assert.deepEqual(await firstValueFrom(throwInjector.get(OpenApiService).schema()), schemaWithEnvelopeKeys)
+  assert.deepEqual(reportedPayloads.at(-1), schemaWithEnvelopeKeys)
+  assert.equal(await firstValueFrom(throwInjector.get(BearerService).session({ token: session.token })), null)
+  assert.deepEqual(await firstValueFrom(throwInjector.get(MagicLinkService).verify({ token: 'magic-link' })), {
+    data: { user, session, token: session.token },
+    error: null,
+  })
+  const authService = throwInjector.get(AuthService)
+  assert.deepEqual(
+    await firstValueFrom(authService.requestPasswordReset({ email: user.email, fetchOptions: { throw: false } })),
+    passwordReset,
+  )
+} finally {
+  throwInjector.destroy()
+}
+
+let sessionReply = { data: { message: 'Previous session failure' }, status: 500 }
+let signOutSessionReply = { data: null, status: 200 }
+let heldSession
+let onSignOut
+const signOutAuth = configureBetterAuth({
+  baseURL: 'https://auth.example.com',
+  fetchOptions: {
+    async customFetchImpl(url, options) {
+      switch (new URL(url).pathname) {
+        case '/api/auth/get-session': {
+          if (heldSession) {
+            const { started, response } = heldSession
+            heldSession = undefined
+            started.resolve(options.signal)
+            return response.promise
+          }
+          return Response.json(sessionReply.data, { status: sessionReply.status })
+        }
+        case '/api/auth/sign-out':
+          sessionReply = signOutSessionReply
+          await onSignOut?.()
+          return Response.json({ success: true })
+        default:
+          assert.fail(`Unexpected sign-out request ${url}`)
+      }
+    },
+  },
+})
+const signOutInjector = createInjector([signOutAuth.providers])
+try {
+  const authService = signOutInjector.get(AuthService)
+  const sessionAtom = signOutInjector.get(signOutAuth.client).useSession
+  await sessionAtom.get().refetch()
+  assert.equal(authService.sessionStatus(), 'error')
+  assert.equal(await firstValueFrom(authService.signOut().pipe(timeout(1000))), null)
+  assert.equal(authService.sessionStatus(), 'unauthenticated')
+
+  sessionReply = { data: { user, session }, status: 200 }
+  await sessionAtom.get().refetch()
+  assert.equal(authService.sessionStatus(), 'authenticated')
+  signOutSessionReply = { data: { message: 'Session unavailable' }, status: 503 }
+  await assert.rejects(firstValueFrom(authService.signOut().pipe(timeout(1000))), (error) => {
+    assert.equal(error.status, 503)
+    assert.equal(error.message, 'Session unavailable')
+    return true
+  })
+  assert.equal(authService.sessionStatus(), 'error')
+  assert.equal(await firstValueFrom(authService.isLoggedIn$()), false)
+
+  for (const beforePostCompletes of [true, false]) {
+    sessionReply = { data: { user, session }, status: 200 }
+    await sessionAtom.get().refetch()
+    signOutSessionReply = { data: null, status: 200 }
+    const response = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    heldSession = { started, response }
+    const earlierLookup = sessionAtom.get().refetch()
+    const earlierSignal = await started.promise
+    const failEarlierLookup = () =>
+      response.resolve(Response.json({ message: 'Obsolete session failure' }, { status: 503 }))
+    onSignOut = async () => {
+      if (beforePostCompletes) {
+        failEarlierLookup()
+        await earlierLookup
+      } else {
+        setTimeout(failEarlierLookup, 0)
+      }
+    }
+
+    assert.equal(await firstValueFrom(authService.signOut().pipe(timeout(1000))), null)
+    if (!beforePostCompletes) {
+      assert.equal(earlierSignal.aborted, true)
+    }
+    assert.equal(authService.sessionStatus(), 'unauthenticated')
+  }
+} finally {
+  signOutInjector.destroy()
 }
 
 const usernames = []

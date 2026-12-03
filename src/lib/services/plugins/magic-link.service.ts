@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, type Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import { BetterAuthFetchOptions } from './captcha.service'
 import type { Session, User } from '../../models'
@@ -15,13 +14,7 @@ export type MagicLinkVerificationResponse<T = unknown> =
 export class MagicLinkService {
   private readonly mainService = inject(MainService)
 
-  magicLink: any
-
-  constructor() {
-    const client = this.mainService.authClient as { magicLink?: any }
-    validatePlugin(client, 'magicLink')
-    this.magicLink = client.magicLink
-  }
+  magicLink: any = this.mainService.authClient.magicLink
 
   signIn(data: {
     email: string
@@ -44,6 +37,9 @@ export class MagicLinkService {
   }): Observable<MagicLinkVerificationResponse<MagicLinkVerification | string | Blob | null>>
   verify(data: { token: string; callbackURL?: string }): Observable<MagicLinkVerificationResponse>
   verify(data: { token: string; callbackURL?: string }): Observable<MagicLinkVerificationResponse> {
-    return defer((): Promise<MagicLinkVerificationResponse> => this.magicLink.verify({ query: data }))
+    return defer(
+      (): Promise<MagicLinkVerificationResponse> =>
+        this.magicLink.verify({ query: data, fetchOptions: { throw: false } }),
+    )
   }
 }

@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, filter, map, Observable, switchMap } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { User, Session } from '../../models'
 import { MainService } from '../main.service'
 import { AuthService } from '../auth.service'
@@ -19,7 +18,7 @@ export class PhoneNumberService {
 
   constructor() {
     const client = this.mainService.authClient as { phoneNumber?: any }
-    validatePlugin(client, 'phoneNumber')
+    this.mainService.validatePlugin('phoneNumber')
     this.phoneNumber = client.phoneNumber
   }
 

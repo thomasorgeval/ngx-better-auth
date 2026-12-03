@@ -1,6 +1,5 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 export type SsoProviderType = 'oidc' | 'saml' | string
@@ -40,7 +39,7 @@ export class SsoService {
 
   constructor() {
     const client = this.mainService.authClient as { sso?: any }
-    validatePlugin(client, 'sso')
+    this.mainService.validatePlugin('sso-client')
     this.sso = client.sso
   }
 

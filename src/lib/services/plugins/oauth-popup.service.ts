@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 export interface SignInPopupOptions {
@@ -26,7 +25,7 @@ export class OauthPopupService {
   private readonly mainService = inject(MainService)
 
   constructor() {
-    validatePlugin(this.mainService.authClient.signIn, 'popup')
+    this.mainService.validatePlugin('oauth-popup')
   }
 
   signIn(data: SignInPopupOptions): Observable<SignInPopupResult> {

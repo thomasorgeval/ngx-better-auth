@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 @Injectable({ providedIn: 'root' })
@@ -11,7 +10,7 @@ export class OneTapService {
 
   constructor() {
     const client = this.mainService.authClient as { oneTap?: any }
-    validatePlugin(client, 'oneTap')
+    this.mainService.validatePlugin('one-tap')
     this.oneTap = client.oneTap
   }
 

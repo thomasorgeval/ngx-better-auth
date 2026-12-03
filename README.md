@@ -91,6 +91,8 @@ export function injectAuthClient() {
 
 Call `injectAuthClient()` from an injection context, such as a service field initializer. Add your Better Auth client plugins to the configuration to use their methods. Custom user and session fields can be inferred with `inferAdditionalFields`. [Better Auth TypeScript guide](https://better-auth.com/docs/concepts/typescript#inferring-additional-fields-on-client)
 
+Register the provider in `ApplicationConfig` for an app-wide client. For a route-specific client, add `provideBetterAuth(options)` or the result's `providers` from `configureBetterAuth(options)` to `Route.providers`. That injector supplies its own `AuthService`, `AccountService`, and `SessionService`. Add any other library services that should use the route's client in the same `providers` array, for example `OrganizationService`. [Angular route providers](https://v20.angular.dev/api/router/Route#providers)
+
 ## 🧩 Different services
 
 Enable each plugin you use on the Better Auth server, then add its client plugin to `provideBetterAuth({ plugins: [...] })` or `configureBetterAuth({ plugins: [...] })`. For example, Passkey users install `@better-auth/passkey`, register `passkey()` on the server and `passkeyClient()` in the Angular configuration, then inject `PasskeyService`. [Better Auth Passkey setup](https://better-auth.com/docs/plugins/passkey#installation)
@@ -157,6 +159,7 @@ import { StripeService } from 'ngx-better-auth/stripe'
 - `session` and `user` expose the current session and user as read-only signals.
 - `sessionStatus` distinguishes `pending`, `authenticated`, `unauthenticated`, and `error`. Read `sessionError` for the error and `isSessionRefetching` to see whether a refresh is in progress.
 - `isLoggedIn` gives a boolean. `sessionState$` and `isLoggedIn$()` wait for the initial session check to resolve.
+- `signOut()` emits `null` after the server accepts the command and the session is confirmed absent. A failed session refresh is emitted as an error.
 
 ### Demonstration of usage in a component
 ```ts

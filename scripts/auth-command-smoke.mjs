@@ -269,6 +269,8 @@ try {
 
   respond('/sign-in/email', challenge)
   assert.deepEqual(await emissions(auth.signInEmail(credentials)), [challenge])
+  respond('/sign-in/email', challenge)
+  assert.deepEqual(await emissions(auth.signInEmail({ ...credentials, fetchOptions: { throw: true } })), [challenge])
 
   respond('/sign-in/social', redirect, { body: { provider: 'custom', callbackURL: '/account', disableRedirect: true } })
   assert.deepEqual(

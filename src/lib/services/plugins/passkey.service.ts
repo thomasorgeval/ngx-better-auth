@@ -1,7 +1,6 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
 import { MainService } from '../main.service'
-import { validatePlugin } from '../../utils/validate-plugin'
 
 // Keep the root entry point usable without the optional passkey peer.
 // The packed consumer fixture compares this payload with Better Auth's Passkey type.
@@ -27,7 +26,7 @@ export class PasskeyService {
 
   constructor() {
     const client = this.mainService.authClient as { passkey?: any }
-    validatePlugin(client, 'passkey')
+    this.mainService.validatePlugin('passkey')
     this.passkey = client.passkey
   }
 
@@ -35,9 +34,8 @@ export class PasskeyService {
     name?: string
     authenticatorAttachment?: AuthenticatorAttachment
   }): Observable<{ passkey: Passkey }> {
-    return defer(() => this.passkey.addPasskey(data)).pipe(
-      map((data) => this.mainService.mapData<{ passkey: Passkey }>(data as any)),
-    )
+    // The Better Auth WebAuthn action always returns an envelope.
+    return this.mainService.read<{ passkey: Passkey }>(() => this.passkey.addPasskey(data), { throw: false })
   }
 
   signIn(

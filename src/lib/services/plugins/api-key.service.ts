@@ -1,6 +1,5 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 export interface ApiKey {
@@ -74,7 +73,7 @@ export class ApiKeyService {
 
   constructor() {
     const client = this.mainService.authClient as { apiKey?: any }
-    validatePlugin(client, 'apiKey')
+    this.mainService.validatePlugin('api-key')
     this.apiKey = client.apiKey
   }
 

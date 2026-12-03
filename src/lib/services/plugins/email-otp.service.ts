@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, map, Observable, switchMap } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
 import { BetterAuthFetchOptions } from './captcha.service'
@@ -17,7 +16,7 @@ export class EmailOtpService {
 
   constructor() {
     const client = this.mainService.authClient as { emailOtp?: any }
-    validatePlugin(client, 'emailOtp')
+    this.mainService.validatePlugin('email-otp')
     this.emailOtp = client.emailOtp
   }
 
@@ -27,10 +26,11 @@ export class EmailOtpService {
     otp: string
     name?: string
     image?: string
+    fetchOptions?: BetterAuthFetchOptions
     [key: string]: any
   }): Observable<SignInEmailOtpResult> {
     return this.mainService
-      .read<{ token: string; user: User }>(() => this.mainService.authClient.signIn.emailOtp(data))
+      .read<{ token: string; user: User }>(() => this.mainService.authClient.signIn.emailOtp(data), data.fetchOptions)
       .pipe(switchMap((result) => this.mainService.withSession(result)))
   }
 
@@ -39,9 +39,7 @@ export class EmailOtpService {
     type: EmailOtpType
     fetchOptions?: BetterAuthFetchOptions
   }): Observable<{ success: boolean }> {
-    return defer(() => this.emailOtp.sendVerificationOtp(data)).pipe(
-      map((data) => this.mainService.mapData<{ success: boolean }>(data as any)),
-    )
+    return this.mainService.read<{ success: boolean }>(() => this.emailOtp.sendVerificationOtp(data), data.fetchOptions)
   }
 
   /**
@@ -79,15 +77,20 @@ export class EmailOtpService {
     )
   }
 
-  requestPasswordReset(data: { email: string; fetchOptions?: BetterAuthFetchOptions }): Observable<{ success: boolean }> {
-    return defer(() => this.emailOtp.requestPasswordReset(data)).pipe(
-      map((data) => this.mainService.mapData<{ success: boolean }>(data as any)),
+  requestPasswordReset(data: {
+    email: string
+    fetchOptions?: BetterAuthFetchOptions
+  }): Observable<{ success: boolean }> {
+    return this.mainService.read<{ success: boolean }>(
+      () => this.emailOtp.requestPasswordReset(data),
+      data.fetchOptions,
     )
   }
 
   forgetPassword(data: { email: string; fetchOptions?: BetterAuthFetchOptions }): Observable<{ success: boolean }> {
-    return defer(() => (this.mainService.authClient.forgetPassword as any).emailOtp(data)).pipe(
-      map((data) => this.mainService.mapData<{ success: boolean }>(data as any)),
+    return this.mainService.read<{ success: boolean }>(
+      () => (this.mainService.authClient.forgetPassword as any).emailOtp(data),
+      data.fetchOptions,
     )
   }
 

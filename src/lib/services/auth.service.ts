@@ -95,7 +95,7 @@ export class AuthService {
     rememberMe?: boolean
     fetchOptions?: BetterAuthFetchOptions
   }): Observable<SignInEmailResult> {
-    return this.mainService.signInWithPassword(() => this.client.signIn.email(data))
+    return this.mainService.signInWithPassword(() => this.client.signIn.email(data), data.fetchOptions)
   }
 
   /**
@@ -115,7 +115,7 @@ export class AuthService {
     fetchOptions?: BetterAuthFetchOptions
   }): Observable<SignUpEmailResult> {
     return this.mainService
-      .read<{ token: string | null; user: User }>(() => this.client.signUp.email(data))
+      .read<{ token: string | null; user: User }>(() => this.client.signUp.email(data), data.fetchOptions)
       .pipe(
         switchMap(({ token, user }) => {
           if (token === null) {
@@ -162,11 +162,34 @@ export class AuthService {
   }
 
   signOut(): Observable<null> {
-    return defer(() => this.client.signOut()).pipe(
-      map((data) => this.mainService.mapData(data as any)),
-      switchMap(() => this.sessionState$.pipe(filter((s) => s === null))),
-      first(),
-    )
+    return this.mainService
+      .read(() => this.client.signOut())
+      .pipe(
+        switchMap(async () => {
+          const previousSession = this.sessionSnapshot()
+          if (previousSession.isRefetching) {
+            // Replace any request made with the session cookie from before sign-out.
+            await this.mainService.client.useSession.get().refetch()
+          }
+          return previousSession
+        }),
+        switchMap((previousSession) =>
+          this.sessionUpdates$.pipe(
+            first(
+              (state) =>
+                !state.isPending &&
+                !state.isRefetching &&
+                (state.error ? state !== previousSession : state.data === null),
+            ),
+          ),
+        ),
+        map((state) => {
+          if (state.error) {
+            throw state.error
+          }
+          return null
+        }),
+      )
   }
 
   sendVerificationEmail(data: { email: string; callbackURL?: string }): Observable<{ status: boolean }> {
@@ -180,9 +203,7 @@ export class AuthService {
     redirectTo?: string
     fetchOptions?: BetterAuthFetchOptions
   }): Observable<{ status: boolean }> {
-    return defer(() => this.client.requestPasswordReset(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read<{ status: boolean }>(() => this.client.requestPasswordReset(data), data.fetchOptions)
   }
 
   resetPassword(data: { newPassword: string; token: string }): Observable<{ status: boolean }> {

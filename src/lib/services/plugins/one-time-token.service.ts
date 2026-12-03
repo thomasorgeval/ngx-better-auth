@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { Session, User } from '../../models'
 import { MainService } from '../main.service'
 
@@ -8,13 +7,7 @@ import { MainService } from '../main.service'
 export class OneTimeTokenService {
   private readonly mainService = inject(MainService)
 
-  private readonly oneTimeToken: any
-
-  constructor() {
-    const client = this.mainService.authClient as { oneTimeToken?: any }
-    validatePlugin(client, 'oneTimeToken')
-    this.oneTimeToken = client.oneTimeToken
-  }
+  private readonly oneTimeToken: any = this.mainService.authClient.oneTimeToken
 
   generate(): Observable<{ token: string }> {
     return this.mainService.read<{ token: string }>(() => this.oneTimeToken.generate())

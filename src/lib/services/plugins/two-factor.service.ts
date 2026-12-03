@@ -1,6 +1,5 @@
 import { inject, Injectable } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
 
@@ -12,7 +11,7 @@ export class TwoFactorService {
 
   constructor() {
     const client = this.mainService.authClient as { twoFactor?: any }
-    validatePlugin(client, 'twoFactor')
+    this.mainService.validatePlugin('two-factor')
     this.twoFactor = client.twoFactor
   }
 

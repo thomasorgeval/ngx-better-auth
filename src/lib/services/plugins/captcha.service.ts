@@ -1,5 +1,6 @@
 export interface BetterAuthFetchOptions {
   headers?: Record<string, string | undefined>
+  throw?: boolean
   [key: string]: unknown
 }
 

@@ -1,6 +1,5 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
 
@@ -36,7 +35,7 @@ export class AdminService {
 
   constructor() {
     const client = this.mainService.authClient as { admin?: any }
-    validatePlugin(client, 'admin')
+    this.mainService.validatePlugin('admin-client')
     this.admin = client.admin
   }
 

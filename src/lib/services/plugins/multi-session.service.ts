@@ -1,6 +1,5 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { Session, User } from '../../models'
 import { MainService } from '../main.service'
 
@@ -17,7 +16,7 @@ export class MultiSessionService {
 
   constructor() {
     const client = this.mainService.authClient as { multiSession?: any }
-    validatePlugin(client, 'multiSession')
+    this.mainService.validatePlugin('multi-session')
     this.multiSession = client.multiSession
   }
 

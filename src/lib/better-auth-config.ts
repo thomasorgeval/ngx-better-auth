@@ -1,16 +1,16 @@
 import { inject, InjectionToken, REQUEST } from '@angular/core'
-import { createAuthClient, type BetterAuthClientOptions } from 'better-auth/client'
+import { createAuthClient, type AuthClient, type BetterAuthClientOptions } from 'better-auth/client'
 
 export const BETTER_AUTH_CONFIG_TOKEN = new InjectionToken<BetterAuthClientOptions>('BETTER_AUTH_CONFIG')
 
 export const BETTER_AUTH_ENDPOINT = new InjectionToken<string>('BETTER_AUTH_ENDPOINT', {
   providedIn: 'root',
-  factory: () => resolveEndpoint(inject(BETTER_AUTH_CONFIG_TOKEN)),
+  factory: injectBetterAuthEndpoint,
 })
 
 export const BETTER_AUTH_CLIENT = new InjectionToken('BETTER_AUTH_CLIENT', {
   providedIn: 'root',
-  factory: () => createConfiguredAuthClient(inject(BETTER_AUTH_CONFIG_TOKEN)),
+  factory: injectBetterAuthClient,
 })
 
 export function resolveConfig(options: BetterAuthClientOptions): BetterAuthClientOptions {
@@ -28,7 +28,8 @@ export function resolveConfig(options: BetterAuthClientOptions): BetterAuthClien
   return { ...options, baseURL: origin }
 }
 
-function resolveEndpoint(options: BetterAuthClientOptions): string {
+export function injectBetterAuthEndpoint(): string {
+  const options = inject(BETTER_AUTH_CONFIG_TOKEN)
   if (options.fetchOptions?.baseURL !== undefined) {
     return options.fetchOptions.baseURL
   }
@@ -43,8 +44,9 @@ function resolveEndpoint(options: BetterAuthClientOptions): string {
   return `${base.origin}${base.pathname.replace(/\/+$/, '') || basePath}`
 }
 
-export function createConfiguredAuthClient<Options extends BetterAuthClientOptions>(options: Options) {
-  return createAuthClient<Options>({
+export function injectBetterAuthClient(): AuthClient<BetterAuthClientOptions> {
+  const options = inject(BETTER_AUTH_CONFIG_TOKEN)
+  return createAuthClient<BetterAuthClientOptions>({
     ...options,
     fetchOptions: { ...options.fetchOptions, baseURL: inject(BETTER_AUTH_ENDPOINT) },
   })

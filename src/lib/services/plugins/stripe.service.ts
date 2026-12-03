@@ -1,6 +1,5 @@
 import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
 import { defer, map, type Observable } from 'rxjs'
-import { validatePlugin } from '../../utils/validate-plugin'
 import { MainService } from '../main.service'
 
 export type StripeCustomerType = 'user' | 'organization'
@@ -78,7 +77,7 @@ export class StripeService {
 
   constructor() {
     const client = this.mainService.authClient as { subscription?: any }
-    validatePlugin(client, 'subscription')
+    this.mainService.validatePlugin('stripe-client')
     this.subscription = client.subscription
   }
 

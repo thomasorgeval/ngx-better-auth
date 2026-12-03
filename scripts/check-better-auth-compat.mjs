@@ -443,7 +443,13 @@ await import('./organization-guard-smoke.mjs')
 const optionalSmoke = `
 import assert from 'node:assert/strict'
 import '@angular/compiler'
-import { PasskeyService as RootPasskeyService } from 'ngx-better-auth'
+import { createEnvironmentInjector, Injector } from '@angular/core'
+import { apiKeyClient } from '@better-auth/api-key/client'
+import { oauthProviderClient } from '@better-auth/oauth-provider/client'
+import { passkeyClient } from '@better-auth/passkey/client'
+import { ssoClient } from '@better-auth/sso/client'
+import { stripeClient } from '@better-auth/stripe/client'
+import { PasskeyService as RootPasskeyService, provideBetterAuth } from 'ngx-better-auth'
 import { ApiKeyService } from 'ngx-better-auth/api-key'
 import { OAuthProviderService } from 'ngx-better-auth/oauth-provider'
 import { PasskeyService } from 'ngx-better-auth/passkey'
@@ -451,6 +457,19 @@ import { SsoService } from 'ngx-better-auth/sso'
 import { StripeService } from 'ngx-better-auth/stripe'
 
 assert.equal(PasskeyService, RootPasskeyService)
+
+const services = [ApiKeyService, OAuthProviderService, PasskeyService, SsoService, StripeService]
+const injector = createEnvironmentInjector([
+  provideBetterAuth({ plugins: [apiKeyClient(), oauthProviderClient(), passkeyClient(), ssoClient(), stripeClient()] }),
+  ...services,
+], Injector.NULL)
+try {
+  for (const service of services) {
+    assert.ok(injector.get(service) instanceof service)
+  }
+} finally {
+  injector.destroy()
+}
 `
 
 const tempRoot = mkdtempSync(join(tmpdir(), 'ngx-better-auth-compat-'))
