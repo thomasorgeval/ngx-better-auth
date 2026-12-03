@@ -215,11 +215,8 @@ export class AuthService {
   }
 
   private confirmSessionEnded<T>(result: T): Observable<T> {
-    return this.mainService.refreshSession().pipe(
-      map(({ data, error }) => {
-        if (error) {
-          throw error
-        }
+    return this.mainService.confirmSession().pipe(
+      map((data) => {
         if (data) {
           throw new Error('Better Auth still reports an active session')
         }

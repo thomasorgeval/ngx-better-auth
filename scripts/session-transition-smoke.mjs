@@ -82,6 +82,60 @@ test('verifying a second factor makes the session available to the route guard',
   assert.equal(await firstResult(runInInjectionContext(injector, redirectUnauthorizedTo(login))), true)
 })
 
+test('TOTP enrollment confirms the rotated session for the same user', async (context) => {
+  const enrollingUser = { ...user, twoFactorEnabled: false }
+  const enrolled = {
+    user: { ...user, twoFactorEnabled: true },
+    session: { ...session, token: 'rotated-session-token' },
+  }
+  let currentSession = { user: enrollingUser, session }
+  const injector = createAuth(
+    context,
+    {
+      '/get-session': () => Response.json(currentSession),
+      '/two-factor/verify-totp': () => {
+        currentSession = enrolled
+        return Response.json({ user: enrollingUser, token: session.token })
+      },
+    },
+    [TwoFactorService],
+    [twoFactorClient()],
+  )
+  const auth = injector.get(AuthService)
+  await auth.refreshSession()
+
+  assert.deepEqual(await firstResult(injector.get(TwoFactorService).verifyTotp({ code: '123456' })), { status: true })
+  assert.deepEqual(auth.session(), enrolled)
+})
+
+test('a transient session error after TOTP verification retries only the session lookup', async (context) => {
+  let submissions = 0
+  let confirmationLookups = 0
+  const injector = createAuth(
+    context,
+    {
+      '/get-session': () => {
+        if (!submissions) return Response.json(null)
+        if (++confirmationLookups === 1) return Response.json({ message: 'Session unavailable' }, { status: 503 })
+        return Response.json(authenticated)
+      },
+      '/two-factor/verify-totp': () => {
+        submissions++
+        return Response.json({ user, token: session.token })
+      },
+    },
+    [TwoFactorService],
+    [twoFactorClient()],
+  )
+  const auth = injector.get(AuthService)
+  await auth.refreshSession()
+
+  assert.deepEqual(await firstResult(injector.get(TwoFactorService).verifyTotp({ code: '123456' })), { status: true })
+  assert.deepEqual(auth.session(), authenticated)
+  assert.equal(submissions, 1)
+  assert.equal(confirmationLookups, 2)
+})
+
 test('account deletion clears the shared session before reporting success', async (context) => {
   let currentSession = authenticated
   const injector = createAuth(context, {
@@ -102,11 +156,38 @@ test('account deletion clears the shared session before reporting success', asyn
   assert.equal(await firstResult(auth.isLoggedIn$()), false)
 })
 
-test('sign-out surfaces a confirmation error even when the cached session is absent', async (context) => {
-  let signedOut = false
+test('a transient session error after sign-out retries only the session lookup', async (context) => {
+  let submissions = 0
+  let confirmationLookups = 0
   const injector = createAuth(context, {
-    '/get-session': () =>
-      signedOut ? Response.json({ message: 'Session unavailable' }, { status: 503 }) : Response.json(null),
+    '/get-session': () => {
+      if (!submissions) return Response.json(authenticated)
+      if (++confirmationLookups === 1) return Response.json({ message: 'Session unavailable' }, { status: 503 })
+      return Response.json(null)
+    },
+    '/sign-out': () => {
+      submissions++
+      return Response.json({ success: true })
+    },
+  })
+  const auth = injector.get(AuthService)
+  await auth.refreshSession()
+
+  assert.equal(await firstResult(auth.signOut()), null)
+  assert.equal(auth.sessionStatus(), 'unauthenticated')
+  assert.equal(submissions, 1)
+  assert.equal(confirmationLookups, 2)
+})
+
+test('sign-out surfaces a persistent confirmation error even when the cached session is absent', async (context) => {
+  let signedOut = false
+  let confirmationLookups = 0
+  const injector = createAuth(context, {
+    '/get-session': () => {
+      if (!signedOut) return Response.json(null)
+      confirmationLookups++
+      return Response.json({ message: 'Session unavailable' }, { status: 503 })
+    },
     '/sign-out': () => {
       signedOut = true
       return Response.json({ success: true })
@@ -116,6 +197,7 @@ test('sign-out surfaces a confirmation error even when the cached session is abs
   await auth.refreshSession()
 
   await assert.rejects(firstResult(auth.signOut()), { status: 503, message: 'Session unavailable' })
+  assert.equal(confirmationLookups, 2)
 })
 
 test('sign-out succeeds when a session lookup from before the command fails', { timeout: 1000 }, async (context) => {

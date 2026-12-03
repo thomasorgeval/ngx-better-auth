@@ -349,6 +349,14 @@ try {
   respond('/get-session', { user, session })
   assert.deepEqual(await emissions(twoFactor.verifyTotp({ code: '123456' })), [{ status: true }])
 
+  const otherUser = { ...user, id: 'other-user', twoFactorEnabled: true }
+  respond('/two-factor/verify-totp', { user: { ...user, twoFactorEnabled: false }, token: session.token })
+  respond('/get-session', { user: otherUser, session: { ...session, userId: otherUser.id, token: 'other-token' } })
+  await assert.rejects(
+    emissions(twoFactor.verifyTotp({ code: '123456' })),
+    /did not return the session created by this request/,
+  )
+
   const usernameCredentials = { username: 'ada', password: credentials.password }
   const invalidCredentials = { code: 'INVALID_USERNAME_OR_PASSWORD', message: 'Invalid username or password' }
   respond('/sign-in/username', invalidCredentials, { status: 401, body: usernameCredentials })

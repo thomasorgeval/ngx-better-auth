@@ -166,7 +166,7 @@ import { StripeService } from 'ngx-better-auth/stripe'
 - `sessionStatus` distinguishes `pending`, `authenticated`, `unauthenticated`, and `error`. Read `sessionError` for the error and `isSessionRefetching` to see whether a refresh is in progress.
 - `isLoggedIn` gives a boolean. `sessionState$` and `isLoggedIn$()` wait for the initial session check to resolve.
 - Call `refreshSession()` to retry the shared session lookup. Its promise resolves when the refresh finishes. Read `sessionStatus()` and `sessionError()` for the outcome.
-- `signOut()` emits `null` after the server accepts the command and the session is confirmed absent. A failed session refresh is emitted as an error.
+- `signOut()` emits `null` after the server accepts the command and the session is confirmed absent. After a successful auth command, a session lookup that returns HTTP 503 is retried once. If confirmation still fails, the observable emits an error.
 
 ### Display the session state
 
@@ -230,7 +230,7 @@ export class LoginComponent {
 }
 ```
 
-When sign-in creates a session, `signInEmail()`, `verifyOtp()`, and `verifyTotp()` update the shared session before returning. If that lookup fails after the server accepts the credentials or code, call `refreshSession()` to check the session again.
+`signInEmail()`, `verifyOtp()`, and `verifyTotp()` update the shared session before returning when sign-in creates a session. `verifyTotp()` also refreshes the session when enabling TOTP rotates it. If session confirmation still fails after the server accepts the credentials or code, call `refreshSession()` to check the session again.
 
 ## ⚡ Signal resources for reads
 

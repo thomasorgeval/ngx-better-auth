@@ -12,7 +12,7 @@ type TwoFactorChallenge = { twoFactorRedirect: true; twoFactorMethods: ('otp' | 
 
 type SessionState = {
   data: { user: User; session: Session } | null
-  error: BetterFetchError | Error | null
+  error: BetterFetchError | (Error & { status?: number }) | null
   isPending: boolean
   isRefetching: boolean
 }
@@ -69,17 +69,32 @@ export class MainService {
   }
 
   withSession<T extends { token: string }>(result: T): Observable<T & { session: Session }> {
-    return this.refreshSession().pipe(
-      map(({ data, error }) => {
-        if (error) {
-          throw error
-        }
+    return this.confirmSession().pipe(
+      map((data) => {
         const session = data?.session
         if (!session || session.token !== result.token) {
           throw new Error('Better Auth did not return the session created by this request')
         }
 
         return { ...result, session }
+      }),
+    )
+  }
+
+  confirmSession(): Observable<SessionState['data']> {
+    return this.refreshSession().pipe(
+      switchMap((state) => {
+        const { error } = state
+        if (error?.status === 503) {
+          return this.refreshSession()
+        }
+        return of(state)
+      }),
+      map(({ data, error }) => {
+        if (error) {
+          throw error
+        }
+        return data
       }),
     )
   }

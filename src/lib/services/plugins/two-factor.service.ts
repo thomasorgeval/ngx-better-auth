@@ -1,8 +1,9 @@
 import { inject, Injectable } from '@angular/core'
-import type { BetterFetchResponse } from 'better-auth/client'
 import { defer, map, Observable, switchMap } from 'rxjs'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
+
+type TotpVerification = { token: string; user: { id: string; twoFactorEnabled?: boolean | null } }
 
 @Injectable({ providedIn: 'root' })
 export class TwoFactorService {
@@ -43,7 +44,9 @@ export class TwoFactorService {
   }
 
   verifyTotp(data: { code: string; trustDevice?: boolean }): Observable<{ status: boolean }> {
-    return this.verifySecondFactor(() => this.twoFactor.verifyTotp(data))
+    return this.mainService
+      .read<TotpVerification>(() => this.twoFactor.verifyTotp(data))
+      .pipe(switchMap((result) => this.confirmTotpVerification(result)))
   }
 
   sendOtp(): Observable<{ status: boolean }> {
@@ -53,7 +56,12 @@ export class TwoFactorService {
   }
 
   verifyOtp(data: { code: string; trustDevice?: boolean }): Observable<{ status: boolean }> {
-    return this.verifySecondFactor(() => this.twoFactor.verifyOtp(data))
+    return this.mainService
+      .read<{ token: string }>(() => this.twoFactor.verifyOtp(data))
+      .pipe(
+        switchMap((result) => this.mainService.withSession(result)),
+        map(() => ({ status: true })),
+      )
   }
 
   generateBackupCodes(data: { password: string }): Observable<{ status: boolean; backupCodes: string[] }> {
@@ -76,10 +84,25 @@ export class TwoFactorService {
     )
   }
 
-  private verifySecondFactor(loader: () => Promise<BetterFetchResponse<{ token: string }>>) {
-    return this.mainService.read(loader).pipe(
-      switchMap((result) => this.mainService.withSession(result)),
-      map(() => ({ status: true })),
+  private confirmTotpVerification({ token, user }: TotpVerification): Observable<{ status: boolean }> {
+    return this.mainService.confirmSession().pipe(
+      map((current) => {
+        if (current?.session && current.session.token === token) {
+          return { status: true }
+        }
+
+        // Better Auth 1.7.1 returns the old token and user when TOTP enrollment rotates the session.
+        const enrollmentConfirmed =
+          current?.session &&
+          current.user.id === user.id &&
+          user.twoFactorEnabled !== true &&
+          current.user['twoFactorEnabled'] === true
+
+        if (enrollmentConfirmed) {
+          return { status: true }
+        }
+        throw new Error('Better Auth did not return the session created by this request')
+      }),
     )
   }
 }
