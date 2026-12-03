@@ -1,5 +1,6 @@
 import { inject, Injectable } from '@angular/core'
-import { defer, map, Observable } from 'rxjs'
+import type { BetterFetchResponse } from 'better-auth/client'
+import { defer, map, Observable, switchMap } from 'rxjs'
 import { MainService } from '../main.service'
 import { Session, User } from '../../models'
 
@@ -42,7 +43,7 @@ export class TwoFactorService {
   }
 
   verifyTotp(data: { code: string; trustDevice?: boolean }): Observable<{ status: boolean }> {
-    return this.mainService.read(() => this.twoFactor.verifyTotp(data)).pipe(map(() => ({ status: true })))
+    return this.verifySecondFactor(() => this.twoFactor.verifyTotp(data))
   }
 
   sendOtp(): Observable<{ status: boolean }> {
@@ -52,7 +53,7 @@ export class TwoFactorService {
   }
 
   verifyOtp(data: { code: string; trustDevice?: boolean }): Observable<{ status: boolean }> {
-    return this.mainService.read(() => this.twoFactor.verifyOtp(data)).pipe(map(() => ({ status: true })))
+    return this.verifySecondFactor(() => this.twoFactor.verifyOtp(data))
   }
 
   generateBackupCodes(data: { password: string }): Observable<{ status: boolean; backupCodes: string[] }> {
@@ -72,6 +73,13 @@ export class TwoFactorService {
           session: Session
         }>(data as any),
       ),
+    )
+  }
+
+  private verifySecondFactor(loader: () => Promise<BetterFetchResponse<{ token: string }>>) {
+    return this.mainService.read(loader).pipe(
+      switchMap((result) => this.mainService.withSession(result)),
+      map(() => ({ status: true })),
     )
   }
 }

@@ -1,7 +1,6 @@
 import { computed, inject, Injectable } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
-import type { BetterFetchError } from 'better-auth/client'
-import { filter, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
+import { filter, firstValueFrom, map, type Observable, of, switchMap } from 'rxjs'
 import { MainService, type PasswordSignInResult } from './main.service'
 import { Provider, Session, User } from '../models'
 import { BetterAuthFetchOptions } from './plugins/captcha.service'
@@ -20,13 +19,6 @@ type SignUpEmailInput = Pick<
   fetchOptions?: BetterAuthFetchOptions
 }
 type ChangePasswordResult = { token: string | null; user: User }
-
-type SessionState = {
-  data: { user: User; session: Session } | null
-  error: BetterFetchError | Error | null
-  isPending: boolean
-  isRefetching: boolean
-}
 
 export type SessionStatus = 'pending' | 'authenticated' | 'unauthenticated' | 'error'
 
@@ -51,9 +43,7 @@ export class AuthService {
 
   private readonly client = this.mainService.client
 
-  private readonly sessionUpdates$ = new Observable<SessionState>((subscriber) =>
-    this.client.useSession.subscribe((value) => subscriber.next(value as SessionState)),
-  ).pipe(takeUntilDestroyed(), shareReplay({ bufferSize: 1, refCount: true }))
+  private readonly sessionUpdates$ = this.mainService.sessionUpdates$.pipe(takeUntilDestroyed())
 
   private readonly sessionSnapshot = toSignal(this.sessionUpdates$, {
     initialValue: { data: null, error: null, isPending: true, isRefetching: false },
@@ -80,8 +70,8 @@ export class AuthService {
   readonly isSessionRefetching = computed(() => this.sessionSnapshot().isRefetching)
 
   /** Refreshes the shared session. Read sessionStatus and sessionError for the result. */
-  refreshSession(): Promise<void> {
-    return this.client.useSession.get().refetch()
+  async refreshSession(): Promise<void> {
+    await firstValueFrom(this.mainService.refreshSession())
   }
 
   /** Emits after the session is resolved. A failed lookup emits `null` for guards. */
@@ -161,34 +151,7 @@ export class AuthService {
   }
 
   signOut(): Observable<null> {
-    return this.mainService
-      .read(() => this.client.signOut())
-      .pipe(
-        switchMap(async () => {
-          const previousSession = this.sessionSnapshot()
-          if (previousSession.isRefetching) {
-            // Replace any request made with the session cookie from before sign-out.
-            await this.refreshSession()
-          }
-          return previousSession
-        }),
-        switchMap((previousSession) =>
-          this.sessionUpdates$.pipe(
-            first(
-              (state) =>
-                !state.isPending &&
-                !state.isRefetching &&
-                (state.error ? state !== previousSession : state.data === null),
-            ),
-          ),
-        ),
-        map((state) => {
-          if (state.error) {
-            throw state.error
-          }
-          return null
-        }),
-      )
+    return this.mainService.read(() => this.client.signOut()).pipe(switchMap(() => this.confirmSessionEnded(null)))
   }
 
   sendVerificationEmail(data: { email: string; callbackURL?: string }): Observable<{ status: boolean }> {
@@ -245,6 +208,23 @@ export class AuthService {
 
   /** Reports whether the account was deleted or the confirmation email was sent. */
   deleteUser(data?: { callbackURL?: string; token?: string; password?: string }): Observable<DeleteUserResult> {
-    return this.mainService.read(() => this.client.deleteUser(data)) as Observable<DeleteUserResult>
+    const deletion = this.mainService.read(() => this.client.deleteUser(data)) as Observable<DeleteUserResult>
+    return deletion.pipe(
+      switchMap((result) => (result.message === 'User deleted' ? this.confirmSessionEnded(result) : of(result))),
+    )
+  }
+
+  private confirmSessionEnded<T>(result: T): Observable<T> {
+    return this.mainService.refreshSession().pipe(
+      map(({ data, error }) => {
+        if (error) {
+          throw error
+        }
+        if (data) {
+          throw new Error('Better Auth still reports an active session')
+        }
+        return result
+      }),
+    )
   }
 }

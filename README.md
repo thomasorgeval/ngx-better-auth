@@ -225,13 +225,12 @@ export class LoginComponent {
   async verifyCode(method: 'otp' | 'totp', code: string) {
     const verification = method === 'otp' ? this.twoFactor.verifyOtp({ code }) : this.twoFactor.verifyTotp({ code })
     await firstValueFrom(verification)
-    await this.auth.refreshSession()
     return this.auth.session()
   }
 }
 ```
 
-`signInEmail()` reads the newly created session before returning it. If that read fails after the server accepts the credentials, you can call `refreshSession()` to check the session again. After code verification, check `sessionStatus()` before proceeding. A failed lookup can be retried from the session error state.
+When sign-in creates a session, `signInEmail()`, `verifyOtp()`, and `verifyTotp()` update the shared session before returning. If that lookup fails after the server accepts the credentials or code, call `refreshSession()` to check the session again.
 
 ## ⚡ Signal resources for reads
 

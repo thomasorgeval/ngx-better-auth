@@ -1,13 +1,21 @@
 import { inject, Injectable, resource, type Injector, type ResourceRef } from '@angular/core'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { BETTER_AUTH_CLIENT, BETTER_AUTH_CONFIG_TOKEN, BETTER_AUTH_ENDPOINT } from '../better-auth-config'
-import type { BetterFetchResponse } from 'better-auth/client'
-import { defer, map, of, switchMap, type Observable } from 'rxjs'
+import type { BetterFetchError, BetterFetchResponse } from 'better-auth/client'
+import { defer, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
 import type { Session, User } from '../models'
 import type { BetterAuthFetchOptions } from './plugins/captcha.service'
 
 type PasswordSignIn = { redirect: boolean; token: string; url?: string; user: User }
 type ClientPasswordSignIn = NonNullable<Awaited<ReturnType<MainService['client']['signIn']['email']>>['data']>
 type TwoFactorChallenge = { twoFactorRedirect: true; twoFactorMethods: ('otp' | 'totp')[] }
+
+type SessionState = {
+  data: { user: User; session: Session } | null
+  error: BetterFetchError | Error | null
+  isPending: boolean
+  isRefetching: boolean
+}
 
 export type PasswordSignInResult = (PasswordSignIn & { session: Session }) | TwoFactorChallenge
 
@@ -19,6 +27,10 @@ export class MainService {
 
   readonly client = inject(BETTER_AUTH_CLIENT)
   readonly authClient: any = this.client
+
+  readonly sessionUpdates$ = new Observable<SessionState>((subscriber) =>
+    this.client.useSession.subscribe((value) => subscriber.next(value as SessionState)),
+  ).pipe(takeUntilDestroyed(), shareReplay({ bufferSize: 1, refCount: true }))
 
   readonly url = inject(BETTER_AUTH_ENDPOINT).replace(/\/+$/, '')
 
@@ -57,15 +69,26 @@ export class MainService {
   }
 
   withSession<T extends { token: string }>(result: T): Observable<T & { session: Session }> {
-    return this.read(() => this.client.getSession()).pipe(
-      map((data) => {
+    return this.refreshSession().pipe(
+      map(({ data, error }) => {
+        if (error) {
+          throw error
+        }
         const session = data?.session
         if (!session || session.token !== result.token) {
           throw new Error('Better Auth did not return the session created by this request')
         }
 
-        return { ...result, session: session as Session }
+        return { ...result, session }
       }),
+    )
+  }
+
+  refreshSession(): Observable<SessionState> {
+    return defer(() => this.client.useSession.get().refetch()).pipe(
+      // Better Auth also resolves the promise when a newer lookup supersedes this one.
+      switchMap(() => this.sessionUpdates$),
+      first((state) => !state.isPending && !state.isRefetching),
     )
   }
 

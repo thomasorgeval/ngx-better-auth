@@ -439,6 +439,7 @@ const coreSmoke = `
 await import('./auth-command-smoke.mjs')
 await import('./configuration-smoke.mjs')
 await import('./organization-guard-smoke.mjs')
+await import('./session-transition-smoke.mjs')
 `
 
 const optionalSmoke = `
@@ -606,6 +607,7 @@ function checkFixture(betterAuthVersion, tarball, includeOptionalPlugins) {
       'auth-command-smoke.mjs',
       'configuration-smoke.mjs',
       'organization-guard-smoke.mjs',
+      'session-transition-smoke.mjs',
       'packed-declarations-smoke.mjs',
     ]) {
       cpSync(join(repoRoot, 'scripts', name), join(fixtureDir, name))
