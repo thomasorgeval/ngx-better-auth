@@ -2,7 +2,22 @@ import { inject, Injectable, type Injector, type ResourceRef } from '@angular/co
 import { defer, map, Observable } from 'rxjs'
 import { MainService } from '../main.service'
 import { validatePlugin } from '../../utils/validate-plugin'
-import type { Passkey } from '@better-auth/passkey'
+
+// Keep the root entry point usable without the optional passkey peer.
+// The packed consumer fixture compares this payload with Better Auth's Passkey type.
+type Passkey = {
+  id: string
+  name?: string | undefined
+  publicKey: string
+  userId: string
+  credentialID: string
+  counter: number
+  deviceType: 'singleDevice' | 'multiDevice'
+  backedUp: boolean
+  transports?: string | undefined
+  createdAt: Date
+  aaguid?: string | undefined
+}
 
 @Injectable({ providedIn: 'root' })
 export class PasskeyService {

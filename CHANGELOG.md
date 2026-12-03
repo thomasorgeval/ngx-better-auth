@@ -29,6 +29,12 @@ All notable changes to this project will be documented in this file.
 - Sent magic-link verification parameters in the GET query.
 - Exposed the full organization details and allowed clearing the active organization with `organizationId: null`.
 - Resolved the auth endpoint inside Angular DI so same-origin setup works without browser globals and absolute endpoint paths are preserved.
+- Kept optional peer types out of the root package declarations and checked the packed package in a consumer without optional peers.
+- Moved the organization guard scenarios into the packed consumer smoke test.
+
+### Documentation
+
+- Documented email and password setup, a development proxy, and cross-origin cookie sessions.
 
 ## [1.6.2] - 2026-06-19
 

@@ -283,8 +283,10 @@ import { stripeClient } from '@better-auth/stripe/client'
   stripeClient,
 ] satisfies unknown[]
 
-const passkey = null as Passkey | null
-void passkey
+declare const upstreamPasskey: Passkey
+declare const listedPasskey: import('rxjs').ObservedValueOf<ReturnType<PasskeyService['listUserPasskeys']>>[number]
+const passkeyTypes = [listedPasskey satisfies Passkey, upstreamPasskey satisfies typeof listedPasskey]
+void passkeyTypes
 `
     : `
 ] satisfies unknown[]
@@ -498,19 +500,33 @@ await import('@better-auth/oauth-provider/client')
 await import('@better-auth/passkey/client')
 await import('@better-auth/sso/client')
 await import('@better-auth/stripe/client')
+await import('ngx-better-auth/api-key')
+await import('ngx-better-auth/oauth-provider')
+await import('ngx-better-auth/sso')
+await import('ngx-better-auth/stripe')
+const assert = await import('node:assert/strict')
+const { PasskeyService } = await import('ngx-better-auth/passkey')
+assert.equal(PasskeyService, auth.PasskeyService)
 `
     : ''
 
+  const runtimeCoreChecks = includeOptionalPlugins
+    ? ''
+    : `
+await import('./auth-command-smoke.mjs')
+await import('./configuration-smoke.mjs')
+await import('./organization-guard-smoke.mjs')
+`
+
   const runtime = `
 await import('@angular/compiler')
-await import('ngx-better-auth')
+const auth = await import('ngx-better-auth')
 await import('better-auth/client')
 await import('better-auth/client/plugins')
 ${runtimeOptionalImports}
 
 console.log('runtime imports ok')
-await import('./auth-command-smoke.mjs')
-await import('./configuration-smoke.mjs')
+${runtimeCoreChecks}
 `
 
   return { runtime, typecheck }
@@ -920,14 +936,16 @@ function buildPackageForVersion(betterAuthVersion) {
   return tarball
 }
 
-function checkVersion(betterAuthVersion) {
-  console.log(`\nChecking better-auth@${betterAuthVersion}`)
-
-  const tarball = buildPackageForVersion(betterAuthVersion)
-  const fixtureDir = join(tempRoot, `fixture-${betterAuthVersion.replaceAll(/[^a-zA-Z0-9._-]/g, '-')}`)
-  const includeOptionalPlugins = !coreOnly
+function checkFixture(betterAuthVersion, tarball, includeOptionalPlugins) {
+  const variant = includeOptionalPlugins ? 'with-plugins' : 'core-only'
+  console.log(`Checking packed consumer (${variant})`)
+  const fixtureDir = join(tempRoot, `fixture-${betterAuthVersion.replaceAll(/[^a-zA-Z0-9._-]/g, '-')}-${variant}`)
   mkdirSync(fixtureDir)
   copyPnpmWorkspace(fixtureDir)
+
+  const optionalDependencies = includeOptionalPlugins
+    ? Object.fromEntries(optionalPluginPackages.map((name) => [name, betterAuthVersion]))
+    : {}
 
   writeJson(join(fixtureDir, 'package.json'), {
     name: 'ngx-better-auth-compat-fixture',
@@ -938,39 +956,26 @@ function checkVersion(betterAuthVersion) {
       typecheck: 'tsc --noEmit',
       smoke: 'node smoke.mjs',
       'route-contract': 'node better-auth-route-contract.mjs',
+      'packed-declarations': 'node packed-declarations-smoke.mjs',
     },
     dependencies: {
       '@angular/common': devDependency('@angular/common'),
       '@angular/compiler': devDependency('@angular/compiler'),
       '@angular/core': devDependency('@angular/core'),
       '@angular/forms': devDependency('@angular/forms'),
+      '@angular/platform-browser': devDependency('@angular/platform-browser'),
       '@angular/router': devDependency('@angular/router'),
       'better-auth': betterAuthVersion,
       'ngx-better-auth': `file:${tarball}`,
       rxjs: devDependency('rxjs'),
       tslib: rootPackage.dependencies?.tslib ?? devDependency('tslib'),
       typescript: devDependency('typescript'),
+      ...optionalDependencies,
     },
     devDependencies: {
       '@types/node': '^24.0.0',
     },
   })
-
-  if (includeOptionalPlugins) {
-    const fixturePackagePath = join(fixtureDir, 'package.json')
-    const fixturePackage = JSON.parse(readFileSync(fixturePackagePath, 'utf8'))
-    for (const packageName of optionalPluginPackages) {
-      fixturePackage.dependencies[packageName] = betterAuthVersion
-    }
-    writeJson(fixturePackagePath, fixturePackage)
-  }
-
-  const fixturePackagePath = join(fixtureDir, 'package.json')
-  const fixturePackage = JSON.parse(readFileSync(fixturePackagePath, 'utf8'))
-  fixturePackage.dependencies = Object.fromEntries(
-    Object.entries(fixturePackage.dependencies).filter(([, value]) => value !== undefined),
-  )
-  writeJson(fixturePackagePath, fixturePackage)
 
   writeJson(join(fixtureDir, 'tsconfig.json'), {
     compilerOptions: {
@@ -988,15 +993,39 @@ function checkVersion(betterAuthVersion) {
   const sources = smokeSources(includeOptionalPlugins)
   writeFileSync(join(fixtureDir, 'typecheck.ts'), sources.typecheck.trimStart())
   writeFileSync(join(fixtureDir, 'better-auth-api-contract.ts'), betterAuthApiContractSource().trimStart())
-  writeFileSync(join(fixtureDir, 'better-auth-route-contract.mjs'), betterAuthRouteContractSource().trimStart())
   writeFileSync(join(fixtureDir, 'smoke.mjs'), sources.runtime.trimStart())
-  cpSync(join(repoRoot, 'scripts', 'auth-command-smoke.mjs'), join(fixtureDir, 'auth-command-smoke.mjs'))
-  cpSync(join(repoRoot, 'scripts', 'configuration-smoke.mjs'), join(fixtureDir, 'configuration-smoke.mjs'))
 
-  run('Install fixture', 'pnpm', ['install', '--config.strict-peer-dependencies=false'], { cwd: fixtureDir })
+  const installArgs = ['install', '--config.strict-peer-dependencies=false']
+  if (!includeOptionalPlugins) {
+    installArgs.push('--config.auto-install-peers=false')
+    writeFileSync(join(fixtureDir, 'better-auth-route-contract.mjs'), betterAuthRouteContractSource().trimStart())
+    for (const name of [
+      'auth-command-smoke.mjs',
+      'configuration-smoke.mjs',
+      'organization-guard-smoke.mjs',
+      'packed-declarations-smoke.mjs',
+    ]) {
+      cpSync(join(repoRoot, 'scripts', name), join(fixtureDir, name))
+    }
+  }
+
+  run('Install fixture', 'pnpm', installArgs, { cwd: fixtureDir })
   run('Typecheck fixture', 'pnpm', ['typecheck'], { cwd: fixtureDir })
-  run('Route contract', 'pnpm', ['route-contract'], { cwd: fixtureDir })
+  if (!includeOptionalPlugins) {
+    run('Packaged declarations', 'pnpm', ['packed-declarations', ...optionalPluginPackages], { cwd: fixtureDir })
+    run('Route contract', 'pnpm', ['route-contract'], { cwd: fixtureDir })
+  }
   run('Runtime smoke', 'pnpm', ['smoke'], { cwd: fixtureDir })
+}
+
+function checkVersion(betterAuthVersion) {
+  console.log(`\nChecking better-auth@${betterAuthVersion}`)
+  const tarball = buildPackageForVersion(betterAuthVersion)
+
+  checkFixture(betterAuthVersion, tarball, false)
+  if (!coreOnly) {
+    checkFixture(betterAuthVersion, tarball, true)
+  }
 }
 
 try {

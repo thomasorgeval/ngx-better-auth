@@ -32,7 +32,9 @@ npm install ngx-better-auth better-auth
 
 ## ⚙️ Setup Provider
 
-For a Better Auth endpoint at `/api/auth` on the same origin, register the library provider in your app configuration.
+For email and password sign-in, enable `emailAndPassword.enabled` on your Better Auth server and mount its handler at `/api/auth`. [Better Auth email and password setup](https://better-auth.com/docs/authentication/email-password#enable-email-and-password)
+
+If that endpoint is on the Angular app's origin, register the library provider in your app configuration.
 
 ```ts
 // app.config.ts
@@ -44,7 +46,29 @@ export const appConfig: ApplicationConfig = {
 }
 ```
 
-For a same-origin proxy at a different path, set `basePath`, for example `provideBetterAuth({ basePath: '/auth' })`. Set `baseURL` to an absolute origin for a separate backend. An absolute URL with its own path, such as `https://api.example.com/auth`, already identifies the auth endpoint.
+Inject `AuthService` from `ngx-better-auth` to call `signInEmail` from your sign-in form.
+
+### Development proxy
+
+If your Angular dev server is on port 4200 and Better Auth is on port 3000, create `src/proxy.conf.json` in the Angular app.
+
+```json
+{
+  "/api/auth/**": { "target": "http://localhost:3000" }
+}
+```
+
+Run `ng serve --proxy-config src/proxy.conf.json` and keep `provideBetterAuth()` in the Angular app. Configure the Better Auth server with the public origin `http://localhost:4200` so generated links use that origin. If you mount the handler at another path, use the same path in the proxy and pass it as `basePath` to `provideBetterAuth`. [Angular CLI proxy configuration](https://angular.dev/tools/cli/serve#proxying-to-a-backend-server)
+
+### Cookie sessions across origins
+
+For an Angular app at `https://app.example.com` and Better Auth at `https://auth.example.com`, register `provideBetterAuth({ baseURL: 'https://auth.example.com' })`. An absolute URL with a path, such as `https://auth.example.com/auth`, identifies the full endpoint.
+
+Allow `https://app.example.com` in Better Auth's `trustedOrigins` and configure the backend's CORS middleware to allow that exact origin with credentials. The Better Auth client includes credentials by default. [Better Auth cross-origin setup](https://better-auth.com/docs/integrations/effect#cross-origin-requests)
+
+When the app and auth server are on different sites, browser policies can block session cookies. A same-origin reverse proxy keeps those requests on the app's origin. [Better Auth cross-site cookies](https://better-auth.com/docs/concepts/cookies#safari-itp-and-cross-domain-setups)
+
+### Server rendering
 
 On the server, same-origin configuration uses the origin of Angular's incoming `REQUEST` when available. Set an absolute `baseURL` for server-side requests outside that context. The client session store resolves in the browser and incoming cookies are never automatically forwarded. Use client rendering for routes that rely on these session guards, or implement an independent server-side session check. [Angular rendering modes and request context](https://v20.angular.dev/guide/ssr#accessing-request-and-response-via-di)
 
@@ -69,7 +93,9 @@ Call `injectAuthClient()` from an injection context, such as a service field ini
 
 ## 🧩 Different services
 
-Optional plugin services can be imported from secondary entrypoints when they rely on optional peer dependencies:
+Enable each plugin you use on the Better Auth server, then add its client plugin to `provideBetterAuth({ plugins: [...] })` or `configureBetterAuth({ plugins: [...] })`. For example, Passkey users install `@better-auth/passkey`, register `passkey()` on the server and `passkeyClient()` in the Angular configuration, then inject `PasskeyService`. [Better Auth Passkey setup](https://better-auth.com/docs/plugins/passkey#installation)
+
+The package provides secondary entrypoints for services associated with optional peers.
 
 ```ts
 import { AuthService, provideBetterAuth } from 'ngx-better-auth'
