@@ -1,50 +1,28 @@
-import { AbstractControl, AsyncValidatorFn, ValidationErrors } from '@angular/forms'
+import type { AsyncValidatorFn } from '@angular/forms'
 import { catchError, map, of, switchMap, timer } from 'rxjs'
 import { UsernameService } from '../services'
 
+/**
+ * Checks availability after a delay in milliseconds, defaulting to 500.
+ * A function is evaluated for each check. A failed request leaves the form control valid.
+ */
 export function usernameAvailableValidator(
   usernameService: UsernameService,
   initialUsername?: string,
+  debounceMs: number | (() => number) = 500,
 ): AsyncValidatorFn {
-  let lastValidatedUsername: string | null = null
-  let lastValidationResult: ValidationErrors | null = null
-
-  return (control: AbstractControl): any => {
-    const username = control.value?.trim()
+  return (control) => {
+    const username = typeof control.value === 'string' ? control.value.trim() : ''
 
     if (!username || username === initialUsername) {
-      lastValidatedUsername = null
-      lastValidationResult = null
       return of(null)
     }
 
-    if (username === lastValidatedUsername) {
-      return of(lastValidationResult)
-    }
-
-    return timer(500).pipe(
-      switchMap(() => {
-        const currentValue = control.value?.trim()
-
-        // If the value has changed since the timer started, don't validate
-        if (currentValue !== username) {
-          return of(null)
-        }
-
-        if (!currentValue || currentValue === initialUsername) {
-          return of(null)
-        }
-
-        return usernameService.isUsernameAvailable({ username: currentValue }).pipe(
-          map((available) => {
-            const result = available ? null : { usernameTaken: true }
-            lastValidatedUsername = currentValue
-            lastValidationResult = result
-            return result
-          }),
-          catchError(() => of(null)),
-        )
-      }),
+    const delay = typeof debounceMs === 'function' ? debounceMs() : debounceMs
+    return timer(delay).pipe(
+      switchMap(() => usernameService.isUsernameAvailable({ username })),
+      map((available) => (available ? null : { usernameTaken: true })),
+      catchError(() => of(null)),
     )
   }
 }

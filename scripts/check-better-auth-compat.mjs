@@ -291,11 +291,11 @@ void passkey
 `
 
   const typecheck = `
-import type { Injector } from '@angular/core'
+import { inject, type Injector } from '@angular/core'
 import { RedirectCommand, UrlTree, type CanActivateFn } from '@angular/router'
 import { createAuthClient, type BetterAuthClientOptions } from 'better-auth/client'
 import type { Observable } from 'rxjs'
-import { anonymousClient, emailOTPClient, magicLinkClient, multiSessionClient, oneTapClient, organizationClient, siweClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
+import { anonymousClient, emailOTPClient, inferAdditionalFields, magicLinkClient, multiSessionClient, oneTapClient, organizationClient, siweClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
 import {
   type Account,
   AccountService,
@@ -315,6 +315,7 @@ import {
   TwoFactorService,
   UsernameService,
   canActivate,
+  configureBetterAuth,
   provideBetterAuth,
   redirectUnauthorizedTo,
 } from 'ngx-better-auth'
@@ -326,6 +327,22 @@ const options = {
 
 const providers = provideBetterAuth(options)
 void providers
+
+const typedAuth = configureBetterAuth({
+  plugins: [
+    usernameClient(),
+    inferAdditionalFields({ user: { department: { type: 'string', required: true } } }),
+  ],
+})
+const typedClient = inject(typedAuth.client)
+typedClient.isUsernameAvailable({ username: 'ada' })
+// @ts-expect-error The Username plugin expects a string.
+typedClient.isUsernameAvailable({ username: 42 })
+declare const typedSession: typeof typedClient.$Infer.Session
+const department: string = typedSession.user.department
+// @ts-expect-error The additional field is inferred as a string.
+const departmentNumber: number = typedSession.user.department
+void [typedAuth.providers, department, departmentNumber]
 
 const exportedSurface = [
   AccountService,
@@ -493,6 +510,7 @@ ${runtimeOptionalImports}
 
 console.log('runtime imports ok')
 await import('./auth-command-smoke.mjs')
+await import('./configuration-smoke.mjs')
 `
 
   return { runtime, typecheck }
@@ -973,6 +991,7 @@ function checkVersion(betterAuthVersion) {
   writeFileSync(join(fixtureDir, 'better-auth-route-contract.mjs'), betterAuthRouteContractSource().trimStart())
   writeFileSync(join(fixtureDir, 'smoke.mjs'), sources.runtime.trimStart())
   cpSync(join(repoRoot, 'scripts', 'auth-command-smoke.mjs'), join(fixtureDir, 'auth-command-smoke.mjs'))
+  cpSync(join(repoRoot, 'scripts', 'configuration-smoke.mjs'), join(fixtureDir, 'configuration-smoke.mjs'))
 
   run('Install fixture', 'pnpm', ['install', '--config.strict-peer-dependencies=false'], { cwd: fixtureDir })
   run('Typecheck fixture', 'pnpm', ['typecheck'], { cwd: fixtureDir })

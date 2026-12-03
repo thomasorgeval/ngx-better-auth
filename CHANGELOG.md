@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file.
 - `AuthService.session` is read-only. Use the session status and error signals to distinguish the initial check, an anonymous visitor, and a failed session request.
 - Resource factories accept a caller injector for automatic cleanup and cancel requests when Angular invalidates a load.
 - Guard helpers accept Angular redirect results, and the `canActivate` wrapper accepts native `CanActivateFn` guards.
+- `configureBetterAuth` exposes an injection token for the shared Better Auth client with plugin and field inference.
+- Username availability uses the configured Better Auth transport. It no longer requires Angular's `HttpClient` setup.
+- The username availability validator accepts a fixed or dynamically evaluated debounce delay and defaults to 500 ms.
 
 ### Deprecated
 
@@ -25,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - Forwarded Admin user filters, sorting, and pagination to Better Auth for both the Observable and resource.
 - Sent magic-link verification parameters in the GET query.
 - Exposed the full organization details and allowed clearing the active organization with `organizationId: null`.
+- Resolved the auth endpoint inside Angular DI so same-origin setup works without browser globals and absolute endpoint paths are preserved.
 
 ## [1.6.2] - 2026-06-19
 

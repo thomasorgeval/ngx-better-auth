@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import '@angular/compiler'
-import { HttpClient } from '@angular/common/http'
 import {
   ApplicationRef,
   createEnvironmentInjector,
@@ -68,7 +67,6 @@ const injector = createEnvironmentInjector(
   [
     // The smoke fixture has no bootstrapped Angular application.
     { provide: ɵINJECTOR_SCOPE, useValue: 'root' },
-    { provide: HttpClient, useValue: {} },
     { provide: Router, useValue: {} },
     provideZonelessChangeDetection(),
     provideBetterAuth({

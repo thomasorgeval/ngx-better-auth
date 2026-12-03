@@ -1,16 +1,18 @@
 import { inject, Injectable } from '@angular/core'
-import { map, Observable } from 'rxjs'
+import { defer, finalize, map, Observable } from 'rxjs'
 import { MainService, type PasswordSignInResult } from '../main.service'
 import { AuthService } from '../auth.service'
 import { isEmail } from '../../utils/email.util'
-import { HttpClient } from '@angular/common/http'
+import type { AuthClient } from 'better-auth/client'
+import type { usernameClient } from 'better-auth/client/plugins'
+import type { BetterAuthFetchOptions } from './captcha.service'
 
 export type SignInUsernameResult = PasswordSignInResult
 
+type UsernameAuthClient = AuthClient<{ plugins: [ReturnType<typeof usernameClient<{ displayUsername: true }>>] }>
+
 @Injectable({ providedIn: 'root' })
 export class UsernameService {
-  private readonly http = inject(HttpClient)
-
   private readonly mainService = inject(MainService)
   private readonly authService = inject(AuthService)
 
@@ -29,9 +31,25 @@ export class UsernameService {
     return this.mainService.signInWithPassword(() => this.username.signIn.username(data))
   }
 
-  isUsernameAvailable(data: { username: string }): Observable<boolean> {
-    return this.http
-      .post<{ available: boolean }>(`${this.mainService.url}/is-username-available`, data)
-      .pipe(map((res) => res.available))
+  isUsernameAvailable({
+    username,
+    fetchOptions,
+  }: {
+    username: string
+    fetchOptions?: BetterAuthFetchOptions & { signal?: AbortSignal }
+  }): Observable<boolean> {
+    const client: UsernameAuthClient = this.mainService.authClient
+    return defer(() => {
+      const request = new AbortController()
+      const signal = fetchOptions?.signal ? AbortSignal.any([request.signal, fetchOptions.signal]) : request.signal
+      return this.mainService
+        .read<{ available: boolean }>(() =>
+          client.isUsernameAvailable({ username, fetchOptions: { ...fetchOptions, signal } }),
+        )
+        .pipe(
+          map(({ available }) => available),
+          finalize(() => request.abort()),
+        )
+    })
   }
 }

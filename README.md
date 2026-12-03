@@ -31,47 +31,41 @@ npm install ngx-better-auth better-auth
 ---
 
 ## ⚙️ Setup Provider
-First, configure your Better Auth client in your application:
+
+For a Better Auth endpoint at `/api/auth` on the same origin, register the library provider in your app configuration.
 
 ```ts
 // app.config.ts
-import { ApplicationConfig } from '@angular/core'
+import type { ApplicationConfig } from '@angular/core'
 import { provideBetterAuth } from 'ngx-better-auth'
-import { environment } from './environments/environment'
-import { adminClient, siweClient, twoFactorClient, usernameClient } from 'better-auth/client/plugins'
-import { passkeyClient } from '@better-auth/passkey/client'
-import { stripeClient } from '@better-auth/stripe/client'
 
 export const appConfig: ApplicationConfig = {
-  providers: [
-    provideBetterAuth({
-      baseURL: environment.apiUrl, // it works also with proxy config
-      basePath: '/auth',   // optional, default is '/api/auth'
-        
-      // Example with plugins
-      plugins: [
-        usernameClient(),
-        twoFactorClient({
-          onTwoFactorRedirect() {
-              window.location.href = '/two-factor-auth'
-          },
-        }),
-        adminClient({
-          ac: accessControl,
-          roles: {
-            admin,
-            moderator,
-            user,
-          },
-        }),
-        passkeyClient(),
-        stripeClient({ subscription: true }),
-        siweClient(),
-      ],
-    })
-  ]
+  providers: [provideBetterAuth()],
 }
 ```
+
+For a same-origin proxy at a different path, set `basePath`, for example `provideBetterAuth({ basePath: '/auth' })`. Set `baseURL` to an absolute origin for a separate backend. An absolute URL with its own path, such as `https://api.example.com/auth`, already identifies the auth endpoint.
+
+On the server, same-origin configuration uses the origin of Angular's incoming `REQUEST` when available. Set an absolute `baseURL` for server-side requests outside that context. The client session store resolves in the browser and incoming cookies are never automatically forwarded. Use client rendering for routes that rely on these session guards, or implement an independent server-side session check. [Angular rendering modes and request context](https://v20.angular.dev/guide/ssr#accessing-request-and-response-via-di)
+
+### Inject the typed Better Auth client
+
+Use `configureBetterAuth` to access the same client as the library services, with types inferred from the configured plugins.
+
+```ts
+import { inject, type ApplicationConfig } from '@angular/core'
+import { usernameClient } from 'better-auth/client/plugins'
+import { configureBetterAuth } from 'ngx-better-auth'
+
+export const auth = configureBetterAuth({ plugins: [usernameClient()] })
+export const appConfig: ApplicationConfig = { providers: [auth.providers] }
+
+export function injectAuthClient() {
+  return inject(auth.client)
+}
+```
+
+Call `injectAuthClient()` from an injection context, such as a service field initializer. Add your Better Auth client plugins to the configuration to use their methods. Custom user and session fields can be inferred with `inferAdditionalFields`. [Better Auth TypeScript guide](https://better-auth.com/docs/concepts/typescript#inferring-additional-fields-on-client)
 
 ## 🧩 Different services
 
@@ -297,19 +291,19 @@ export const requireSignIn: CanActivateFn = (_route, state) => {
 
 ## ✅ Validators
 
-The username plugin provides validators that work seamlessly with both reactive and template-driven forms.
+The username availability validator uses the configured Better Auth client. It skips an empty or unchanged username and waits 500 ms by default. Pass a number or a function returning the delay in milliseconds as the third argument. A failed availability request leaves the field valid so the server can decide whether to accept the submitted username.
 
 ```ts
 import { FormControl } from '@angular/forms'
 import { inject } from '@angular/core'
-import { UsernameAvailableValidator } from 'ngx-better-auth'
+import { UsernameService, usernameAvailableValidator } from 'ngx-better-auth'
 
 const usernameService = inject(UsernameService)
 const initialUsername = 'thomas-orgeval'
 
-const usernameControl = new FormControl('', {
-    asyncValidators: [usernameAvailableValidator(usernameService, initialUsername)],
-    updateOn: 'change'
+const usernameControl = new FormControl(initialUsername, {
+  asyncValidators: [usernameAvailableValidator(usernameService, initialUsername, 0)],
+  updateOn: 'blur',
 })
 ```
 
