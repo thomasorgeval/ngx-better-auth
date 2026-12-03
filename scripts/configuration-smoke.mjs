@@ -53,10 +53,9 @@ const auth = configureBetterAuth({
 
 const typedInjector = createInjector([auth.providers])
 try {
-  const client = typedInjector.get(auth.client)
   const username = typedInjector.get(UsernameService)
   const authService = typedInjector.get(AuthService)
-  await client.useSession.get().refetch()
+  await authService.refreshSession()
   assert.deepEqual(authService.session(), { user, session })
 
   assert.equal(typedInjector.get(OpenApiService).referenceUrl(), 'https://auth.example.com/identity/reference')

@@ -1,10 +1,19 @@
-import { inject } from '@angular/core'
-import { Router, type GuardResult, type RedirectCommand, type UrlTree } from '@angular/router'
+import { inject, Injector, runInInjectionContext } from '@angular/core'
+import {
+  Router,
+  type ActivatedRouteSnapshot,
+  type GuardResult,
+  type RedirectCommand,
+  type RouterStateSnapshot,
+  type UrlTree,
+} from '@angular/router'
 import { catchError, map, of, type Observable } from 'rxjs'
 import { AuthService } from '../services'
 import { OrganizationService } from '../services/plugins/organization.service'
 
 type GuardRedirect = string[] | UrlTree | RedirectCommand
+type GuardRedirectFactory = (route: ActivatedRouteSnapshot, state: RouterStateSnapshot) => GuardRedirect
+type RouteAuthGuard = (route: ActivatedRouteSnapshot, state: RouterStateSnapshot) => Observable<GuardResult>
 
 const normalizeRoles = (role: unknown): string[] => {
   if (Array.isArray(role)) {
@@ -30,13 +39,27 @@ const redirectResult = (router: Router, redirectTo: GuardRedirect): UrlTree | Re
 }
 
 /**
- * Redirects unauthorized users to the specified route.
+ * Redirects unauthorized users using a static destination or a factory that receives the requested route.
  */
-export function redirectUnauthorizedTo(redirectTo: GuardRedirect = ['/login']): () => Observable<GuardResult> {
-  return () => {
+export function redirectUnauthorizedTo(redirectTo?: GuardRedirect): () => Observable<GuardResult>
+export function redirectUnauthorizedTo(redirectTo: GuardRedirect | GuardRedirectFactory): RouteAuthGuard
+export function redirectUnauthorizedTo(redirectTo: GuardRedirect | GuardRedirectFactory = ['/login']): RouteAuthGuard {
+  return (route, state) => {
     const auth = inject(AuthService)
     const router = inject(Router)
-    return auth.isLoggedIn$().pipe(map((isLoggedIn) => (isLoggedIn ? true : redirectResult(router, redirectTo))))
+    const injector = inject(Injector)
+    return auth.isLoggedIn$().pipe(
+      map((isLoggedIn) => {
+        if (isLoggedIn) {
+          return true
+        }
+        const destination =
+          typeof redirectTo === 'function'
+            ? runInInjectionContext(injector, () => redirectTo(route, state))
+            : redirectTo
+        return redirectResult(router, destination)
+      }),
+    )
   }
 }
 

@@ -3,13 +3,14 @@ import '@angular/compiler'
 import {
   ApplicationRef,
   createEnvironmentInjector,
+  inject,
   Injector,
   provideZonelessChangeDetection,
   runInInjectionContext,
   signal,
   ɵINJECTOR_SCOPE,
 } from '@angular/core'
-import { RedirectCommand, Router, UrlTree } from '@angular/router'
+import { DefaultUrlSerializer, RedirectCommand, Router, UrlTree } from '@angular/router'
 import {
   adminClient,
   emailOTPClient,
@@ -25,10 +26,11 @@ import {
   GenericOauthService,
   MagicLinkService,
   OrganizationService,
+  SessionService,
   TwoFactorService,
   UsernameService,
   canActivate,
-  provideBetterAuth,
+  configureBetterAuth,
   redirectUnauthorizedTo,
 } from 'ngx-better-auth'
 import { firstValueFrom, ReplaySubject, timeout, toArray } from 'rxjs'
@@ -41,59 +43,52 @@ const challenge = { twoFactorRedirect: true, twoFactorMethods: ['totp', 'otp'] }
 const redirect = { url: 'https://provider.example.com/authorize', redirect: false }
 const replies = []
 let finished = false
-let sessionAtom
 let sessionStreamCompleted = false
 
-const observeSession = {
-  id: 'observe-session',
-  getActions(_fetch, { atoms }) {
-    sessionAtom = atoms.session
-    return {}
+const configuredAuth = configureBetterAuth({
+  baseURL: 'https://app.example.com',
+  plugins: [
+    adminClient(),
+    emailOTPClient(),
+    magicLinkClient(),
+    organizationClient(),
+    twoFactorClient(),
+    usernameClient(),
+  ],
+  fetchOptions: {
+    async customFetchImpl(url, options) {
+      const request = new URL(url)
+      // Better Auth can schedule a session refresh after the command completes.
+      if (finished && request.pathname === '/api/auth/get-session') {
+        return Response.json(null)
+      }
+      const reply = replies.shift()
+      assert.equal(request.pathname, '/api/auth' + reply?.path)
+      if (reply.method) {
+        assert.equal(options.method, reply.method)
+      }
+      if (reply.query) {
+        assert.deepEqual(Object.fromEntries(request.searchParams), reply.query)
+      }
+      if (reply.body) {
+        assert.deepEqual(JSON.parse(options.body), reply.body)
+      }
+      if (reply.handle) {
+        return reply.handle(options)
+      }
+      return Response.json(reply.data, { status: reply.status })
+    },
   },
-}
+})
 
+const urlSerializer = new DefaultUrlSerializer()
 const injector = createEnvironmentInjector(
   [
     // The smoke fixture has no bootstrapped Angular application.
     { provide: ɵINJECTOR_SCOPE, useValue: 'root' },
-    { provide: Router, useValue: {} },
+    { provide: Router, useValue: { parseUrl: (url) => urlSerializer.parse(url) } },
     provideZonelessChangeDetection(),
-    provideBetterAuth({
-      baseURL: 'https://app.example.com',
-      plugins: [
-        adminClient(),
-        emailOTPClient(),
-        magicLinkClient(),
-        organizationClient(),
-        observeSession,
-        twoFactorClient(),
-        usernameClient(),
-      ],
-      fetchOptions: {
-        async customFetchImpl(url, options) {
-          const request = new URL(url)
-          // Better Auth can schedule a session refresh after the command completes.
-          if (finished && request.pathname === '/api/auth/get-session') {
-            return Response.json(null)
-          }
-          const reply = replies.shift()
-          assert.equal(request.pathname, '/api/auth' + reply?.path)
-          if (reply.method) {
-            assert.equal(options.method, reply.method)
-          }
-          if (reply.query) {
-            assert.deepEqual(Object.fromEntries(request.searchParams), reply.query)
-          }
-          if (reply.body) {
-            assert.deepEqual(JSON.parse(options.body), reply.body)
-          }
-          if (reply.handle) {
-            return reply.handle(options)
-          }
-          return Response.json(reply.data, { status: reply.status })
-        },
-      },
-    }),
+    configuredAuth.providers,
   ],
   Injector.NULL,
 )
@@ -102,10 +97,10 @@ function respond(path, data, { status = 200, body, query, method, handle } = {})
   replies.push({ path, data, status, body, query, method, handle })
 }
 
-function pendingResponse(path, body) {
+function pendingResponse(path, body, method = 'POST') {
   const started = new ReplaySubject(1)
   respond(path, undefined, {
-    method: 'POST',
+    method,
     body,
     handle({ signal }) {
       started.next(signal)
@@ -122,6 +117,8 @@ function emissions(result) {
 }
 
 try {
+  const client = injector.get(configuredAuth.client)
+  const sessionAtom = client.useSession
   const admin = injector.get(AdminService)
   const app = injector.get(ApplicationRef)
   const magicLink = injector.get(MagicLinkService)
@@ -144,7 +141,9 @@ try {
   assert.deepEqual(await emissions(admin.listUsers(adminParams)), [users])
 
   respond('/admin/list-users', users, { method: 'GET', query: { ...adminQuery, searchOperator: 'ends_with' } })
-  const usersResource = admin.usersResource(() => ({ ...adminParams, searchOperator: 'end_with' }))
+  const usersResource = runInInjectionContext(injector, () =>
+    admin.usersResource(() => ({ ...adminParams, searchOperator: 'end_with' })),
+  )
   await app.whenStable()
   assert.deepEqual(usersResource.value(), users)
   usersResource.destroy()
@@ -174,6 +173,21 @@ try {
     }
   }
 
+  const sessionResourceInjector = createEnvironmentInjector([], injector)
+  try {
+    const requestStarted = pendingResponse('/list-sessions', undefined, 'GET')
+    const sessions = injector.get(SessionService)
+    runInInjectionContext(sessionResourceInjector, () => sessions.sessionsResource())
+    const signal = await requestStarted
+    assert.equal(signal.aborted, false)
+    sessionResourceInjector.destroy()
+    assert.equal(signal.aborted, true)
+  } finally {
+    if (!sessionResourceInjector.destroyed) {
+      sessionResourceInjector.destroy()
+    }
+  }
+
   const organization = { id: 'org-id', name: 'Acme', slug: 'acme', createdAt: new Date('2025-01-01T00:00:00Z') }
   const fullOrganization = {
     ...organization,
@@ -192,13 +206,38 @@ try {
   assert.deepEqual(await emissions(organizations.getFullOrganization()), [null])
 
   respond('/organization/get-full-organization', null, { method: 'GET', query: {} })
-  const organizationResource = organizations.fullOrganizationResource(() => ({}))
+  const organizationResource = runInInjectionContext(injector, () => organizations.fullOrganizationResource(() => ({})))
   await app.whenStable()
   assert.equal(organizationResource.value(), null)
   organizationResource.destroy()
 
   respond('/organization/set-active', null, { method: 'POST', body: { organizationId: null } })
   assert.deepEqual(await emissions(organizations.setActive({ organizationId: null })), [null])
+
+  const organizationView = createEnvironmentInjector([], injector)
+  try {
+    const [activeOrganization, activeMember] = runInInjectionContext(organizationView, () => [
+      organizations.activeOrganizationSignal(),
+      organizations.activeMemberSignal(),
+    ])
+    const activeOrganizationAtom = client.useActiveOrganization
+    const activeMemberAtom = client.useActiveMember
+    const member = fullOrganization.members[0]
+    activeOrganizationAtom.set({ ...activeOrganizationAtom.get(), data: fullOrganization, isPending: false })
+    activeMemberAtom.set({ ...activeMemberAtom.get(), data: member, isPending: false })
+    assert.deepEqual(activeOrganization().data, fullOrganization)
+    assert.deepEqual(activeMember().data, member)
+
+    organizationView.destroy()
+    activeOrganizationAtom.set({ ...activeOrganizationAtom.get(), data: null })
+    activeMemberAtom.set({ ...activeMemberAtom.get(), data: null })
+    assert.deepEqual(activeOrganization().data, fullOrganization)
+    assert.deepEqual(activeMember().data, member)
+  } finally {
+    if (!organizationView.destroyed) {
+      organizationView.destroy()
+    }
+  }
 
   const magicToken = { token: 'magic+link' }
   const verifiedLink = { token: session.token, user, session }
@@ -213,12 +252,32 @@ try {
   const auth = injector.get(AuthService)
   assert.equal(auth.sessionStatus(), 'pending')
   assert.equal(auth.session(), null)
+  const forbidden = new RedirectCommand(new UrlTree(), { replaceUrl: true })
+  const route = {}
+  const state = { url: '/organization' }
+  let redirectRequested = false
+  const contextualGuard = redirectUnauthorizedTo((actualRoute, actualState) => {
+    redirectRequested = true
+    assert.equal(actualRoute, route)
+    const login = inject(Router).parseUrl('/login')
+    login.queryParams = { returnUrl: actualState.url }
+    return new RedirectCommand(login)
+  })
+  const runGuard = () =>
+    firstValueFrom(runInInjectionContext(injector, () => contextualGuard(route, state)).pipe(timeout(1000)))
+
   auth.sessionState$.subscribe({ complete: () => (sessionStreamCompleted = true) })
   const firstSession = firstValueFrom(auth.sessionState$.pipe(timeout(1000)))
+  const allowed = runGuard()
   sessionAtom.set({ ...sessionAtom.get(), data: { user, session }, isPending: false })
   assert.deepEqual(await firstSession, { user, session })
+  assert.equal(await allowed, true)
+  assert.equal(redirectRequested, false)
 
-  sessionAtom.set({ ...sessionAtom.get(), data: null })
+  sessionAtom.set({ ...sessionAtom.get(), isPending: true })
+  const redirected = runGuard()
+  sessionAtom.set({ ...sessionAtom.get(), data: null, isPending: false })
+  assert.equal((await redirected).redirectTo.queryParams.returnUrl, '/organization')
   assert.equal(auth.sessionStatus(), 'unauthenticated')
 
   const sessionError = { status: 503, message: 'Session unavailable' }
@@ -227,7 +286,6 @@ try {
   assert.deepEqual(auth.sessionError(), sessionError)
   assert.equal(await firstValueFrom(auth.isLoggedIn$()), false)
 
-  const forbidden = new RedirectCommand(new UrlTree(), { replaceUrl: true })
   const denied = runInInjectionContext(injector, redirectUnauthorizedTo(forbidden))
   assert.equal(await firstValueFrom(denied), forbidden)
 
@@ -237,8 +295,6 @@ try {
   assert.equal(auth.isLoggedIn(), true)
   assert.equal(auth.isSessionRefetching(), true)
 
-  const route = {}
-  const state = { url: '/organization' }
   const routeGuard = canActivate((actualRoute, actualState) => {
     assert.equal(actualRoute, route)
     assert.equal(actualState, state)

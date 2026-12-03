@@ -254,7 +254,7 @@ function resolveDefaultBetterAuthVersions() {
 
 const coreTypecheck = `
 import { inject, type EnvironmentProviders, type Injector } from '@angular/core'
-import { RedirectCommand, UrlTree, type CanActivateFn } from '@angular/router'
+import { RedirectCommand, UrlTree, type CanActivateChildFn, type CanActivateFn } from '@angular/router'
 import type { Observable } from 'rxjs'
 import { inferAdditionalFields, usernameClient } from 'better-auth/client/plugins'
 import {
@@ -339,6 +339,7 @@ authService.session.set(null)
 const signInGuard = redirectUnauthorizedTo(new RedirectCommand(new UrlTree()))
 const [guard] = canActivate(signInGuard).canActivate
 guard satisfies CanActivateFn
+redirectUnauthorizedTo((_route, state) => ['/login', state.url]) satisfies CanActivateChildFn
 magicLinkService.verify({ token: 'magic-link-token' }).subscribe(({ data }) => {
   if (data && typeof data === 'object' && 'session' in data) {
     const token: string = data.session.token

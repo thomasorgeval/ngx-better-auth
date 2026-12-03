@@ -1,4 +1,4 @@
-import { inject, Injectable, Injector, resource, type ResourceRef } from '@angular/core'
+import { inject, Injectable, resource, type Injector, type ResourceRef } from '@angular/core'
 import { BETTER_AUTH_CLIENT, BETTER_AUTH_CONFIG_TOKEN, BETTER_AUTH_ENDPOINT } from '../better-auth-config'
 import type { BetterFetchResponse } from 'better-auth/client'
 import { defer, map, of, switchMap, type Observable } from 'rxjs'
@@ -6,6 +6,7 @@ import type { Session, User } from '../models'
 import type { BetterAuthFetchOptions } from './plugins/captcha.service'
 
 type PasswordSignIn = { redirect: boolean; token: string; url?: string; user: User }
+type ClientPasswordSignIn = NonNullable<Awaited<ReturnType<MainService['client']['signIn']['email']>>['data']>
 type TwoFactorChallenge = { twoFactorRedirect: true; twoFactorMethods: ('otp' | 'totp')[] }
 
 export type PasswordSignInResult = (PasswordSignIn & { session: Session }) | TwoFactorChallenge
@@ -14,7 +15,6 @@ export type PasswordSignInResult = (PasswordSignIn & { session: Session }) | Two
   providedIn: 'root',
 })
 export class MainService {
-  private readonly injector = inject(Injector)
   private readonly config = inject(BETTER_AUTH_CONFIG_TOKEN)
 
   readonly client = inject(BETTER_AUTH_CLIENT)
@@ -48,11 +48,11 @@ export class MainService {
   }
 
   signInWithPassword(
-    loader: () => Promise<BetterFetchResponse<PasswordSignIn | TwoFactorChallenge>>,
+    loader: () => Promise<BetterFetchResponse<ClientPasswordSignIn | TwoFactorChallenge>>,
     fetchOptions?: BetterAuthFetchOptions,
   ): Observable<PasswordSignInResult> {
     return this.read(loader, fetchOptions).pipe(
-      switchMap((result) => ('twoFactorRedirect' in result ? of(result) : this.withSession(result))),
+      switchMap((result) => ('twoFactorRedirect' in result ? of(result) : this.withSession(result as PasswordSignIn))),
     )
   }
 
@@ -71,7 +71,7 @@ export class MainService {
 
   readResource<T>(
     loader: (signal: AbortSignal) => Promise<BetterFetchResponse<T>>,
-    injector = this.injector,
+    injector?: Injector,
   ): ResourceRef<T | undefined> {
     return resource({
       injector,
@@ -82,7 +82,7 @@ export class MainService {
   readResourceWithParams<T, R>(
     params: () => R | undefined,
     loader: (params: Exclude<R, undefined>, signal: AbortSignal) => Promise<BetterFetchResponse<T>>,
-    injector = this.injector,
+    injector?: Injector,
   ): ResourceRef<T | undefined> {
     return resource({
       injector,

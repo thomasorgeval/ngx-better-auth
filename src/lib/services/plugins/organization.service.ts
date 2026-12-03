@@ -1,4 +1,7 @@
-import { inject, Injectable, type Injector, type ResourceRef } from '@angular/core'
+import { inject, Injectable, type Injector, type ResourceRef, type Signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import type { AuthQueryAtom, AuthQueryState } from 'better-auth/client'
+import type { organizationClient } from 'better-auth/client/plugins'
 import { defer, map, Observable } from 'rxjs'
 import { MainService } from '../main.service'
 import type {
@@ -9,6 +12,8 @@ import type {
   TeamMember,
   OrganizationRole,
 } from 'better-auth/plugins/organization'
+
+type OrganizationAtoms = ReturnType<ReturnType<typeof organizationClient>['getAtoms']>
 
 type FullOrganizationParams = {
   organizationId?: string
@@ -42,13 +47,16 @@ type OrganizationRoleData = OrganizationRole & {
 @Injectable({ providedIn: 'root' })
 export class OrganizationService {
   private readonly mainService = inject(MainService)
+  private readonly queries = this.mainService.authClient as {
+    useActiveOrganization: OrganizationAtoms['activeOrganization']
+    useActiveMember: OrganizationAtoms['activeMember']
+  }
 
   organization: any
 
   constructor() {
-    const client = this.mainService.authClient as { organization?: any }
     this.mainService.validatePlugin('organization')
-    this.organization = client.organization
+    this.organization = this.mainService.authClient.organization
   }
 
   create(data: {
@@ -83,6 +91,21 @@ export class OrganizationService {
   /** Pass `organizationId: null` to clear the active organization and receive `null`. */
   setActive(data: { organizationId?: string | null; organizationSlug?: string }): Observable<Organization | null> {
     return this.mainService.read<Organization | null>(() => this.organization.setActive(data))
+  }
+
+  /** Subscribes to the active organization for the lifetime of the calling injection context. */
+  activeOrganizationSignal(): Signal<AuthQueryState<Organization>> {
+    return this.querySignal(this.queries.useActiveOrganization)
+  }
+
+  /** Subscribes to the active member for the lifetime of the calling injection context. */
+  activeMemberSignal(): Signal<AuthQueryState<Member>> {
+    return this.querySignal(this.queries.useActiveMember)
+  }
+
+  private querySignal<T>(atom: AuthQueryAtom<T>): Signal<AuthQueryState<T>> {
+    const updates = new Observable<AuthQueryState<T>>((subscriber) => atom.subscribe((state) => subscriber.next(state)))
+    return toSignal(updates, { requireSync: true })
   }
 
   /** Defaults to the active organization and returns `null` when none is active. */

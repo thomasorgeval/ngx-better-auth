@@ -1,10 +1,25 @@
 import { computed, inject, Injectable } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import type { BetterFetchError } from 'better-auth/client'
-import { defer, filter, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
+import { filter, first, map, Observable, of, shareReplay, switchMap } from 'rxjs'
 import { MainService, type PasswordSignInResult } from './main.service'
 import { Provider, Session, User } from '../models'
 import { BetterAuthFetchOptions } from './plugins/captcha.service'
+
+type CoreClient = MainService['client']
+type SignInEmailInput = Pick<Parameters<CoreClient['signIn']['email']>[0], 'email' | 'password' | 'rememberMe'> & {
+  fetchOptions?: BetterAuthFetchOptions
+}
+type SignUpEmailInput = Pick<
+  Parameters<CoreClient['signUp']['email']>[0],
+  'name' | 'email' | 'password' | 'image' | 'callbackURL'
+> & {
+  username?: string
+  displayUsername?: string
+  rememberMe?: boolean
+  fetchOptions?: BetterAuthFetchOptions
+}
+type ChangePasswordResult = { token: string | null; user: User }
 
 type SessionState = {
   data: { user: User; session: Session } | null
@@ -34,20 +49,11 @@ export type DeleteUserResult = { success: true; message: 'User deleted' | 'Verif
 export class AuthService {
   private readonly mainService = inject(MainService)
 
-  private readonly client = this.mainService.authClient
+  private readonly client = this.mainService.client
 
-  private readonly sessionUpdates$ = new Observable<SessionState>((subscriber) => {
-    const unsubscribe = this.client.useSession.subscribe((value: SessionState) => subscriber.next(value))
-
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe()
-        return
-      }
-
-      unsubscribe?.unsubscribe?.()
-    }
-  }).pipe(takeUntilDestroyed(), shareReplay({ bufferSize: 1, refCount: true }))
+  private readonly sessionUpdates$ = new Observable<SessionState>((subscriber) =>
+    this.client.useSession.subscribe((value) => subscriber.next(value as SessionState)),
+  ).pipe(takeUntilDestroyed(), shareReplay({ bufferSize: 1, refCount: true }))
 
   private readonly sessionSnapshot = toSignal(this.sessionUpdates$, {
     initialValue: { data: null, error: null, isPending: true, isRefetching: false },
@@ -73,6 +79,11 @@ export class AuthService {
   readonly sessionError = computed(() => this.sessionSnapshot().error)
   readonly isSessionRefetching = computed(() => this.sessionSnapshot().isRefetching)
 
+  /** Refreshes the shared session. Read sessionStatus and sessionError for the result. */
+  refreshSession(): Promise<void> {
+    return this.client.useSession.get().refetch()
+  }
+
   /** Emits after the session is resolved. A failed lookup emits `null` for guards. */
   readonly sessionState$ = this.sessionUpdates$.pipe(
     filter((snapshot) => !snapshot.isPending),
@@ -89,12 +100,7 @@ export class AuthService {
   }
 
   /** Returns the authenticated session or the two-factor challenge to complete. */
-  signInEmail(data: {
-    email: string
-    password: string
-    rememberMe?: boolean
-    fetchOptions?: BetterAuthFetchOptions
-  }): Observable<SignInEmailResult> {
+  signInEmail(data: SignInEmailInput): Observable<SignInEmailResult> {
     return this.mainService.signInWithPassword(() => this.client.signIn.email(data), data.fetchOptions)
   }
 
@@ -103,21 +109,12 @@ export class AuthService {
    *
    * Token and session are null when no session was created. Username fields are available with the username plugin.
    */
-  signUpEmail(data: {
-    name: string
-    email: string
-    password: string
-    username?: string
-    displayUsername?: string
-    image?: string
-    callbackURL?: string
-    rememberMe?: boolean
-    fetchOptions?: BetterAuthFetchOptions
-  }): Observable<SignUpEmailResult> {
+  signUpEmail(data: SignUpEmailInput): Observable<SignUpEmailResult> {
     return this.mainService
-      .read<{ token: string | null; user: User }>(() => this.client.signUp.email(data), data.fetchOptions)
+      .read(() => this.client.signUp.email(data), data.fetchOptions)
       .pipe(
-        switchMap(({ token, user }) => {
+        switchMap(({ token, user: clientUser }) => {
+          const user = clientUser as User
           if (token === null) {
             return of({ token, user, session: null })
           }
@@ -152,13 +149,15 @@ export class AuthService {
     additionalData?: Record<string, unknown>
   }): Observable<SignInProviderResult> {
     return this.mainService
-      .read<ProviderRedirect | IdTokenSignIn>(() =>
+      .read(() =>
         this.client.signIn.social({
           ...data,
           callbackURL: data.callbackURL ?? (typeof window === 'undefined' ? undefined : window.location.origin),
         }),
       )
-      .pipe(switchMap((result) => ('token' in result ? this.mainService.withSession(result) : of(result))))
+      .pipe(
+        switchMap((result) => ('token' in result ? this.mainService.withSession(result as IdTokenSignIn) : of(result))),
+      )
   }
 
   signOut(): Observable<null> {
@@ -169,7 +168,7 @@ export class AuthService {
           const previousSession = this.sessionSnapshot()
           if (previousSession.isRefetching) {
             // Replace any request made with the session cookie from before sign-out.
-            await this.mainService.client.useSession.get().refetch()
+            await this.refreshSession()
           }
           return previousSession
         }),
@@ -193,9 +192,7 @@ export class AuthService {
   }
 
   sendVerificationEmail(data: { email: string; callbackURL?: string }): Observable<{ status: boolean }> {
-    return defer(() => this.client.sendVerificationEmail(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read(() => this.client.sendVerificationEmail(data))
   }
 
   requestPasswordReset(data: {
@@ -207,42 +204,31 @@ export class AuthService {
   }
 
   resetPassword(data: { newPassword: string; token: string }): Observable<{ status: boolean }> {
-    return defer(() => this.client.resetPassword(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read(() => this.client.resetPassword(data))
   }
 
   verifyEmail(data: { token: string; callbackURL?: string }): Observable<void | { status: boolean }> {
-    return defer(() => this.client.verifyEmail({ query: data })).pipe(
-      map((data) => this.mainService.mapData<void | { status: boolean }>(data as any)),
-    )
+    return this.mainService.read(() => this.client.verifyEmail({ query: data }))
   }
 
   verifyPassword(data: { password: string }): Observable<{ status: boolean }> {
-    return defer(() => this.client.verifyPassword(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read<{ status: boolean }>(() => this.mainService.authClient.verifyPassword(data))
   }
 
   setPassword(data: { newPassword: string }): Observable<{ status: boolean }> {
-    return defer(() => this.client.setPassword(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read<{ status: boolean }>(() => this.mainService.authClient.setPassword(data))
   }
 
-  changePassword(data: { currentPassword: string; newPassword: string; revokeOtherSessions?: boolean }): Observable<{
-    token: string | null
-    user: User
-  }> {
-    return defer(() => this.client.changePassword(data)).pipe(
-      map((data) => this.mainService.mapData<{ token: string | null; user: User }>(data as any)),
-    )
+  changePassword(data: {
+    currentPassword: string
+    newPassword: string
+    revokeOtherSessions?: boolean
+  }): Observable<ChangePasswordResult> {
+    return this.mainService.read(() => this.client.changePassword(data)) as Observable<ChangePasswordResult>
   }
 
   changeEmail(data: { newEmail: string; callbackURL?: string }): Observable<{ status: boolean }> {
-    return defer(() => this.client.changeEmail(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read(() => this.client.changeEmail(data))
   }
 
   updateUser(
@@ -254,13 +240,11 @@ export class AuthService {
       [key: string]: any
     }>,
   ): Observable<{ status: boolean }> {
-    return defer(() => this.client.updateUser(data)).pipe(
-      map((data) => this.mainService.mapData<{ status: boolean }>(data as any)),
-    )
+    return this.mainService.read(() => this.client.updateUser(data))
   }
 
   /** Reports whether the account was deleted or the confirmation email was sent. */
   deleteUser(data?: { callbackURL?: string; token?: string; password?: string }): Observable<DeleteUserResult> {
-    return this.mainService.read<DeleteUserResult>(() => this.client.deleteUser(data))
+    return this.mainService.read(() => this.client.deleteUser(data)) as Observable<DeleteUserResult>
   }
 }
