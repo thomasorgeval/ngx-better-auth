@@ -11,6 +11,7 @@ import {
 import { AccountService } from './services/account.service'
 import { AuthService } from './services/auth.service'
 import { MainService } from './services/main.service'
+import { TwoFactorService } from './services/plugins/two-factor.service'
 import { SessionService } from './services/session.service'
 
 export { BETTER_AUTH_CONFIG_TOKEN }
@@ -24,6 +25,7 @@ export function provideBetterAuth(options: BetterAuthClientOptions = {}): Enviro
     AuthService,
     AccountService,
     SessionService,
+    TwoFactorService,
   ])
 }
 
