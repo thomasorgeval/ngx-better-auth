@@ -5,7 +5,14 @@ import '@angular/compiler'
 import { createEnvironmentInjector, Injector, runInInjectionContext } from '@angular/core'
 import { RedirectCommand, Router, UrlTree } from '@angular/router'
 import { twoFactorClient } from 'better-auth/client/plugins'
-import { AuthService, TwoFactorService, provideBetterAuth, redirectUnauthorizedTo } from 'ngx-better-auth'
+import {
+  AuthService,
+  TwoFactorService,
+  injectLoginFlow,
+  injectSignUpFlow,
+  provideBetterAuth,
+  redirectUnauthorizedTo,
+} from 'ngx-better-auth'
 import { firstValueFrom, timeout } from 'rxjs'
 
 const user = { id: 'ada', email: 'ada@example.com' }
@@ -60,6 +67,173 @@ test('a route guard allows navigation as soon as email sign-in completes', async
   })
 
   assert.equal(await firstResult(runInInjectionContext(injector, redirectUnauthorizedTo(login))), true)
+})
+
+test('the login flow supports email sign-in without the two-factor plugin', async (context) => {
+  let currentSession = null
+  const credentials = { email: user.email, password: 'password' }
+  const injector = createAuth(context, {
+    '/get-session': () => Response.json(currentSession),
+    '/sign-in/email': ({ body }) => {
+      assert.deepEqual(JSON.parse(body), credentials)
+      currentSession = authenticated
+      return Response.json({ user, token: session.token, redirect: false })
+    },
+  })
+  const flow = runInInjectionContext(injector, injectLoginFlow)
+  const otherFlow = runInInjectionContext(injector, injectLoginFlow)
+
+  await flow.signIn(credentials)
+
+  assert.deepEqual(flow.state(), { step: 'authenticated', pending: false, error: null })
+  assert.equal(otherFlow.state().step, 'credentials')
+  assert.deepEqual(injector.get(AuthService).session(), authenticated)
+})
+
+test('the login flow sends OTP once per selection and keeps the code step after a rejected code', async (context) => {
+  const firstDelivery = Promise.withResolvers()
+  let deliveries = 0
+  let currentSession = null
+  const injector = createAuth(
+    context,
+    {
+      '/get-session': () => Response.json(currentSession),
+      '/sign-in/email': () => Response.json({ twoFactorRedirect: true, twoFactorMethods: ['otp'] }),
+      '/two-factor/send-otp': () => {
+        deliveries++
+        return deliveries === 1 ? firstDelivery.promise : Response.json({ status: true })
+      },
+      '/two-factor/verify-otp': ({ body }) => {
+        if (JSON.parse(body).code !== '123456') {
+          return Response.json({ code: 'INVALID_CODE' }, { status: 400 })
+        }
+        currentSession = authenticated
+        return Response.json({ user, token: session.token })
+      },
+    },
+    [],
+    [twoFactorClient()],
+  )
+  const flow = runInInjectionContext(injector, injectLoginFlow)
+  await flow.signIn({ email: user.email, password: 'password' })
+  assert.deepEqual(flow.state(), { step: 'choose-method', methods: ['otp'], pending: false, error: null })
+
+  await flow.selectMethod('totp')
+  assert.equal(flow.state().step, 'choose-method')
+  const send = flow.selectMethod('otp')
+  assert.equal(flow.state().pending, true)
+  await flow.selectMethod('otp')
+  firstDelivery.resolve(Response.json({ code: 'DELIVERY_FAILED' }, { status: 400 }))
+  await send
+  assert.equal(deliveries, 1)
+  assert.equal(flow.state().step, 'choose-method')
+  assert.equal(flow.state().error.code, 'DELIVERY_FAILED')
+
+  await flow.selectMethod('otp')
+  assert.deepEqual(flow.state(), { step: 'code', methods: ['otp'], method: 'otp', pending: false, error: null })
+  await flow.verifyCode({ code: '111111' })
+  assert.equal(flow.state().step, 'code')
+  assert.equal(flow.state().error.code, 'INVALID_CODE')
+  await flow.selectMethod('otp')
+  assert.equal(deliveries, 3)
+  await flow.verifyCode({ code: '123456' })
+  assert.equal(flow.state().step, 'authenticated')
+  assert.deepEqual(injector.get(AuthService).session(), authenticated)
+})
+
+test('the login flow verifies TOTP without requesting an OTP', async (context) => {
+  let currentSession = null
+  const verification = { code: '123456', trustDevice: true }
+  const injector = createAuth(
+    context,
+    {
+      '/get-session': () => Response.json(currentSession),
+      '/sign-in/email': () => Response.json({ twoFactorRedirect: true, twoFactorMethods: ['totp'] }),
+      '/two-factor/verify-totp': ({ body }) => {
+        assert.deepEqual(JSON.parse(body), verification)
+        currentSession = authenticated
+        return Response.json({ user, token: session.token })
+      },
+    },
+    [],
+    [twoFactorClient()],
+  )
+  const flow = runInInjectionContext(injector, injectLoginFlow)
+  const credentials = { email: user.email, password: 'password' }
+
+  await flow.signIn(credentials)
+  await flow.selectMethod('totp')
+  assert.deepEqual(flow.state(), { step: 'code', methods: ['totp'], method: 'totp', pending: false, error: null })
+  flow.reset()
+  assert.deepEqual(flow.state(), { step: 'credentials', pending: false, error: null })
+
+  await flow.signIn(credentials)
+  await flow.selectMethod('totp')
+  await flow.verifyCode(verification)
+  assert.equal(flow.state().step, 'authenticated')
+  assert.deepEqual(injector.get(AuthService).session(), authenticated)
+})
+
+test('the sign-up flow suppresses duplicate submissions and waits for session confirmation', async (context) => {
+  const confirmationStarted = Promise.withResolvers()
+  const confirmationReply = Promise.withResolvers()
+  const registration = { name: 'Ada', email: user.email, password: 'password', callbackURL: '/account' }
+  let submissions = 0
+  const injector = createAuth(context, {
+    '/get-session': () => {
+      if (!submissions) return Response.json(null)
+      confirmationStarted.resolve()
+      return confirmationReply.promise.then((data) => Response.json(data))
+    },
+    '/sign-up/email': ({ body }) => {
+      assert.deepEqual(JSON.parse(body), registration)
+      submissions++
+      return Response.json({ user, token: session.token })
+    },
+  })
+  const flow = runInInjectionContext(injector, injectSignUpFlow)
+  const auth = injector.get(AuthService)
+  await auth.refreshSession()
+
+  const signUp = flow.signUp(registration)
+  await confirmationStarted.promise
+  assert.deepEqual(flow.state(), { step: 'form', pending: true, error: null })
+  await flow.signUp(registration)
+  assert.equal(submissions, 1)
+
+  confirmationReply.resolve(authenticated)
+  await signUp
+  assert.deepEqual(flow.state(), { step: 'authenticated', pending: false, error: null })
+  assert.deepEqual(auth.session(), authenticated)
+})
+
+test('the sign-up flow uses the configured verification policy when no session is created', async (context) => {
+  const injector = createAuth(context, {
+    '/get-session': () => Response.json(null),
+    '/sign-up/email': ({ body }) => {
+      if (JSON.parse(body).password === 'short') {
+        return Response.json({ code: 'PASSWORD_TOO_SHORT' }, { status: 400 })
+      }
+      return Response.json({ user: { ...user, emailVerified: false }, token: null })
+    },
+  })
+  const manualSignIn = runInInjectionContext(injector, injectSignUpFlow)
+  const verificationRequired = runInInjectionContext(injector, () =>
+    injectSignUpFlow({ requireEmailVerification: true }),
+  )
+  const registration = { name: 'Ada', email: user.email, password: 'password' }
+
+  await verificationRequired.signUp({ ...registration, password: 'short' })
+  assert.equal(verificationRequired.state().step, 'form')
+  assert.equal(verificationRequired.state().pending, false)
+  assert.equal(verificationRequired.state().error.code, 'PASSWORD_TOO_SHORT')
+
+  await verificationRequired.signUp(registration)
+  assert.deepEqual(verificationRequired.state(), { step: 'verify-email', pending: false, error: null })
+  assert.deepEqual(manualSignIn.state(), { step: 'form', pending: false, error: null })
+
+  await manualSignIn.signUp(registration)
+  assert.deepEqual(manualSignIn.state(), { step: 'sign-in', pending: false, error: null })
 })
 
 test('verifying a second factor makes the session available to the route guard', async (context) => {

@@ -1,6 +1,6 @@
 # ngx-better-auth
 
-An **Angular 20+ wrapper for [Better Auth](https://github.com/better-auth/better-auth)**. Provides reactive session handling with **signals**, clean **DI provider setup** with **observables**, and modern **guards**.
+An Angular 20+ wrapper for Better Auth with sign-in and sign-up flows, session signals, and route guards. [Better Auth](https://github.com/better-auth/better-auth)
 
 ![npm](https://img.shields.io/npm/v/ngx-better-auth)
 ![npm bundle size](https://img.shields.io/bundlephobia/minzip/ngx-better-auth)
@@ -46,11 +46,11 @@ export const appConfig: ApplicationConfig = {
 }
 ```
 
-Inject `AuthService` from `ngx-better-auth` to call `signInEmail` from your sign-in form.
+Use the [email sign-in and sign-up flows](#email-authentication) in your forms.
 
 ### Development proxy
 
-If your Angular dev server is on port 4200 and Better Auth is on port 3000, create `src/proxy.conf.json` in the Angular app.
+For a Better Auth dev server on port 3000, save this as `src/proxy.conf.json` and run `ng serve --proxy-config src/proxy.conf.json`. Keep `provideBetterAuth()` and configure the server with the Angular origin so generated links use it. If you change the auth path, update both the proxy and `basePath`. [Angular CLI proxy configuration](https://angular.dev/tools/cli/serve#proxying-to-a-backend-server)
 
 ```json
 {
@@ -58,46 +58,26 @@ If your Angular dev server is on port 4200 and Better Auth is on port 3000, crea
 }
 ```
 
-Run `ng serve --proxy-config src/proxy.conf.json` and keep `provideBetterAuth()` in the Angular app. Configure the Better Auth server with the public origin `http://localhost:4200` so generated links use that origin. If you mount the handler at another path, use the same path in the proxy and pass it as `basePath` to `provideBetterAuth`. [Angular CLI proxy configuration](https://angular.dev/tools/cli/serve#proxying-to-a-backend-server)
-
 ### Cookie sessions across origins
 
-For an Angular app at `https://app.example.com` and Better Auth at `https://auth.example.com`, register `provideBetterAuth({ baseURL: 'https://auth.example.com' })`. An absolute URL with a path, such as `https://auth.example.com/auth`, identifies the full endpoint.
-
-Allow `https://app.example.com` in Better Auth's `trustedOrigins` and configure the backend's CORS middleware to allow that exact origin with credentials. The Better Auth client includes credentials by default. [Better Auth cross-origin setup](https://better-auth.com/docs/integrations/effect#cross-origin-requests)
-
-When the app and auth server are on different sites, browser policies can block session cookies. A same-origin reverse proxy keeps those requests on the app's origin. [Better Auth cross-site cookies](https://better-auth.com/docs/concepts/cookies#safari-itp-and-cross-domain-setups)
+Set `baseURL` to the auth origin or full endpoint, add the app origin to Better Auth's `trustedOrigins`, and allow credentialed CORS from that origin. A same-origin proxy keeps cookies available when browsers block cross-site cookies. [Better Auth cross-origin setup](https://better-auth.com/docs/integrations/effect#cross-origin-requests), [cross-site cookies](https://better-auth.com/docs/concepts/cookies#cross-site-cookies)
 
 ### Server rendering
 
-On the server, same-origin configuration uses the origin of Angular's incoming `REQUEST` when available. Set an absolute `baseURL` for server-side requests outside that context. The client session store resolves in the browser and incoming cookies are never automatically forwarded. Use client rendering for routes that rely on these session guards, or implement an independent server-side session check. [Angular rendering modes and request context](https://v20.angular.dev/guide/ssr#accessing-request-and-response-via-di)
+During SSR, same-origin setup uses Angular's incoming `REQUEST`. Set an absolute `baseURL` outside that context. The client session resolves in the browser. Incoming cookies require explicit forwarding for server-side checks. Use client rendering for routes protected by these guards, or check the session separately on the server. [Angular rendering modes and request context](https://v20.angular.dev/guide/ssr#accessing-request-and-response-via-di)
 
 ### Inject the typed Better Auth client
 
-Use `configureBetterAuth` to access the same client as the library services, with types inferred from the configured plugins.
-
 ```ts
-import { inject, type ApplicationConfig } from '@angular/core'
+import { inject } from '@angular/core'
 import { usernameClient } from 'better-auth/client/plugins'
-import { AuthService, configureBetterAuth } from 'ngx-better-auth'
+import { configureBetterAuth } from 'ngx-better-auth'
 
 export const auth = configureBetterAuth({ plugins: [usernameClient()] })
-export const appConfig: ApplicationConfig = { providers: [auth.providers] }
-
-export function injectAccount() {
-  const authState = inject(AuthService)
-  const client = inject(auth.client)
-
-  return {
-    user: authState.user,
-    isUsernameAvailable: (username: string) => client.isUsernameAvailable({ username }),
-  }
-}
+export const injectAuthClient = () => inject(auth.client)
 ```
 
-Call `injectAccount()` from an injection context, such as a component field initializer. Here `AuthService.user` provides the reactive user and the typed client infers the methods supplied by `usernameClient()`. Custom user and session fields can be inferred on that client with `inferAdditionalFields`. [Better Auth TypeScript guide](https://better-auth.com/docs/concepts/typescript#inferring-additional-fields-on-client)
-
-Register the provider in `ApplicationConfig` for an app-wide client. For a route-specific client, add `provideBetterAuth(options)` or the result's `providers` from `configureBetterAuth(options)` to `Route.providers`. That injector supplies its own `AuthService`, `AccountService`, and `SessionService`. Add any other library services that should use the route's client in the same `providers` array, for example `OrganizationService`. [Angular route providers](https://v20.angular.dev/api/router/Route#providers)
+Register `auth.providers` in `ApplicationConfig` or `Route.providers` and call `injectAuthClient()` in an injection context. Add plugin services that need a route-specific client, such as `OrganizationService`, to the same route providers. [Angular route providers](https://v20.angular.dev/api/router/Route#providers)
 
 ## 🧩 Different services
 
@@ -161,183 +141,78 @@ import { StripeService } from 'ngx-better-auth/stripe'
 
 ## 🔄 Real-time Session
 
-### AuthService keeps the session in sync automatically
-- `session` and `user` expose the current session and user as read-only signals.
-- `sessionStatus` distinguishes `pending`, `authenticated`, `unauthenticated`, and `error`. Read `sessionError` for the error and `isSessionRefetching` to see whether a refresh is in progress.
-- `isLoggedIn` gives a boolean. `sessionState$` and `isLoggedIn$()` wait for the initial session check to resolve.
-- Call `refreshSession()` to retry the shared session lookup. Its promise resolves when the refresh finishes. Read `sessionStatus()` and `sessionError()` for the outcome.
-- `signOut()` emits `null` after the server accepts the command and the session is confirmed absent. After a successful auth command, a session lookup that returns HTTP 503 is retried once. If confirmation still fails, the observable emits an error.
+Inject `AuthService` for the shared `session()`, `user()`, and `isLoggedIn()` signals. `sessionStatus()` returns `pending`, `authenticated`, `unauthenticated`, or `error`. Commands that open or close a session wait for confirmation. Use `sessionError()` for lookup errors, `isSessionRefetching()` during a refresh, and `refreshSession()` to retry the lookup.
 
-### Display the session state
+## Email authentication
 
-Expose `readonly auth = inject(AuthService)` in your component and use the session status in its template.
-
-```html
-@switch (auth.sessionStatus()) {
-  @case ('pending') {
-    <p>Checking your session…</p>
-  }
-  @case ('authenticated') {
-    <p>Signed in as {{ auth.user()?.name }}</p>
-  }
-  @case ('unauthenticated') {
-    <p>Sign in to continue.</p>
-  }
-  @case ('error') {
-    <p>Unable to check your session.</p>
-    <button type="button" [disabled]="auth.isSessionRefetching()" (click)="auth.refreshSession()">Retry</button>
-  }
-}
-```
+Import `injectLoginFlow` and `injectSignUpFlow` from `ngx-better-auth` and call them in component field initializers. Use `state().step` to select the view, `state().pending` to disable buttons, and `state().error` to display an error.
 
 ### Sign in with two-factor authentication
 
-Configure `twoFactor()` on the server and `twoFactorClient()` in the Angular provider. If your component handles the challenge inline, leave the client's automatic two-factor redirect unset. Offer the methods from `twoFactorMethods`. For an `otp` challenge, call `sendOtp()` before asking for the code. [Better Auth two-factor setup](https://better-auth.com/docs/plugins/2fa#installation)
+Add `readonly login = injectLoginFlow()` to your component, then call `login.signIn({ email, password })` on form submit. For 2FA, add `twoFactor()` on the server and `twoFactorClient()` to the Angular provider's `plugins` array. Leave the automatic 2FA redirect unset to display the challenge inline. [Better Auth two-factor setup](https://better-auth.com/docs/plugins/2fa#installation)
+
+| `login.state().step` | What the template does |
+| --- | --- |
+| `credentials` | Show the sign-in form. |
+| `choose-method` | Render `state.methods` and call `login.selectMethod(method)` on selection. Choosing `otp` sends the code. |
+| `code` | Submit with `login.verifyCode({ code })`. Call `login.selectMethod('otp')` to resend an OTP, or `login.reset()` to start over. |
+| `authenticated` | Continue to your app with the confirmed session. |
+
+### Sign up with email
+
+Add this field to a component with `ReactiveFormsModule` and a reactive form named `form` containing `name`, `email`, and `password`.
 
 ```ts
-import { Component, inject, signal } from '@angular/core'
-import { AuthService, TwoFactorService } from 'ngx-better-auth'
-import { firstValueFrom } from 'rxjs'
-
-@Component({
-  templateUrl: './login.component.html',
-})
-export class LoginComponent {
-  readonly auth = inject(AuthService)
-  readonly twoFactorMethods = signal<('otp' | 'totp')[]>([])
-  private readonly twoFactor = inject(TwoFactorService)
-
-  async signIn(email: string, password: string) {
-    const result = await firstValueFrom(this.auth.signInEmail({ email, password }))
-
-    if ('twoFactorRedirect' in result) {
-      this.twoFactorMethods.set(result.twoFactorMethods)
-      return
-    }
-
-    return result.session
-  }
-
-  sendOtp() {
-    return firstValueFrom(this.twoFactor.sendOtp())
-  }
-
-  async verifyCode(method: 'otp' | 'totp', code: string) {
-    const verification = method === 'otp' ? this.twoFactor.verifyOtp({ code }) : this.twoFactor.verifyTotp({ code })
-    await firstValueFrom(verification)
-    return this.auth.session()
-  }
-}
+readonly registration = injectSignUpFlow({ requireEmailVerification: true })
 ```
 
-`signInEmail()`, `verifyOtp()`, and `verifyTotp()` update the shared session before returning when sign-in creates a session. `verifyTotp()` also refreshes the session when enabling TOTP rotates it. If session confirmation still fails after the server accepts the credentials or code, call `refreshSession()` to check the session again.
+Set `requireEmailVerification` to match `emailAndPassword.requireEmailVerification` on your Better Auth server. It defaults to `false`. When the server returns no session, the flow shows `verify-email` if verification is required and `sign-in` otherwise. Configure the verification email on the server. [Better Auth email verification](https://better-auth.com/docs/authentication/email-password#email-verification)
+
+```html
+@let state = registration.state();
+@switch (state.step) {
+  @case ('form') {
+    <form [formGroup]="form" (ngSubmit)="registration.signUp(form.getRawValue())">
+      <label>Name <input formControlName="name" autocomplete="name" required /></label>
+      <label>Email <input type="email" formControlName="email" autocomplete="email" required /></label>
+      <label>Password <input type="password" formControlName="password" autocomplete="new-password" required /></label>
+      <button type="submit" [disabled]="state.pending || form.invalid">Create account</button>
+    </form>
+  }
+  @case ('verify-email') { <p>Check your inbox for a verification link.</p> }
+  @case ('sign-in') { <a href="/login">Sign in</a> }
+  @case ('authenticated') { <p>Signed in.</p> }
+}
+@if (state.error) { <p role="alert">Sign-up failed. Try again.</p> }
+```
 
 ## ⚡ Signal resources for reads
 
-GET/list-style methods keep their existing `Observable` API and also expose Angular `resource` factories for zoneless-friendly templates.
-
-Mutations such as sign in, sign out, update, delete, revoke, invite, and verify still use `Observable` because they are command workflows.
-
-Create the resource in a component field initializer to tie it to the component's lifetime. Angular cancels the in-flight request when the resource is destroyed or its parameters change. If an existing call creates a resource outside an injection context, such as in an event handler or `ngOnInit`, capture `inject(Injector)` in a field initializer and pass it as the final argument. [Angular resources](https://v20.angular.dev/api/core/resource)
-
-### Available resource factories
-
-- `SessionService.sessionsResource()`
-- `AccountService.accountsResource()`
-- `PasskeyService.userPasskeysResource()`
-- `OrganizationService.organizationsResource()`
-- `OrganizationService.fullOrganizationResource(() => params)`
-- `OrganizationService.invitationResource(() => params)`
-- `OrganizationService.invitationsResource(() => params)`
-- `OrganizationService.userInvitationsResource()`
-- `OrganizationService.activeMemberResource()`
-- `AdminService.usersResource(() => params)`
-- `AdminService.userSessionsResource(() => params)`
-- `StripeService.listResource(() => params)`
-- `MultiSessionService.deviceSessionsResource()`
-- `OrganizationService.activeMemberRoleResource(() => params)`
-- `OrganizationService.rolesResource(() => params)`
-- `OrganizationService.teamsResource(() => params)`
-- `OrganizationService.userTeamsResource()`
-- `OrganizationService.teamMembersResource(() => params)`
-
-### Simple read resource
+Read methods expose observables and Angular resource factories. Create resources in a field initializer, or pass an `Injector` as the last argument when calling from outside an injection context. Angular cancels the request when the resource is destroyed or its parameters change. [Angular resources](https://v20.angular.dev/api/core/resource)
 
 ```ts
-import { Component, inject } from '@angular/core'
-import { SessionService } from 'ngx-better-auth'
-
-@Component({
-    // ...
+readonly sessions = inject(SessionService).sessionsResource()
+readonly organization = inject(OrganizationService).fullOrganizationResource(() => {
+  const organizationId = this.organizationId()
+  return organizationId ? { organizationId } : undefined
 })
-export class SessionsComponent {
-    private readonly sessionService = inject(SessionService)
-
-    readonly sessions = this.sessionService.sessionsResource()
-}
 ```
 
-```html
-@if (sessions.isLoading()) {
-    <p>Loading sessions...</p>
-} @else if (sessions.error()) {
-    <p>Unable to load sessions.</p>
-} @else {
-    @for (session of sessions.value() ?? []; track session.token) {
-        <p>{{ session.ipAddress }}</p>
-    }
-}
-```
+Read `isLoading()`, `error()`, and `value()` in the template. Returning `undefined` from the parameters function keeps a resource idle. Call `reload()` after a mutation.
 
-### Parameterized read resource
-
-```ts
-import { Component, inject, signal } from '@angular/core'
-import { OrganizationService } from 'ngx-better-auth'
-
-@Component({
-    // ...
-})
-export class OrganizationComponent {
-    private readonly organizationService = inject(OrganizationService)
-
-    readonly organizationId = signal<string | undefined>(undefined)
-
-    readonly organization = this.organizationService.fullOrganizationResource(() => {
-        const organizationId = this.organizationId()
-        return organizationId ? { organizationId, membersLimit: 20 } : undefined
-    })
-
-    selectOrganization(organizationId: string) {
-        this.organizationId.set(organizationId)
-    }
-}
-```
-
-Returning `undefined` from the parameters function keeps the resource idle. Return `{}` when the endpoint supports loading with its default filters. Call `resource.reload()` to refresh it after a mutation.
+| Service | Resource factories |
+| --- | --- |
+| `AccountService` | `accountsResource` |
+| `AdminService` | `usersResource`, `userSessionsResource` |
+| `MultiSessionService` | `deviceSessionsResource` |
+| `OrganizationService` | `organizationsResource`, `fullOrganizationResource`, `invitationResource`, `invitationsResource`, `userInvitationsResource`, `activeMemberResource`, `activeMemberRoleResource`, `rolesResource`, `teamsResource`, `userTeamsResource`, `teamMembersResource` |
+| `PasskeyService` | `userPasskeysResource` |
+| `SessionService` | `sessionsResource` |
+| `StripeService` | `listResource` |
 
 ### Follow the active organization
 
-With `organizationClient()` configured, the active organization and member signals follow the shared Better Auth state. Better Auth refreshes these reads in the browser after the active organization changes. Create the signals once in a field initializer and use their `isPending`, `data`, and `error` properties in the template. [Better Auth active organization](https://better-auth.com/docs/plugins/organization#use-active-organization)
-
-```ts
-import { Component, inject } from '@angular/core'
-import { OrganizationService } from 'ngx-better-auth'
-import { firstValueFrom } from 'rxjs'
-
-@Component({
-  templateUrl: './organization-picker.component.html',
-})
-export class OrganizationPickerComponent {
-  private readonly organizations = inject(OrganizationService)
-  readonly activeOrganization = this.organizations.activeOrganizationSignal()
-  readonly activeMember = this.organizations.activeMemberSignal()
-
-  selectOrganization(organizationId: string) {
-    return firstValueFrom(this.organizations.setActive({ organizationId }))
-  }
-}
-```
+With `organizationClient()` configured, create `activeOrganizationSignal()` and `activeMemberSignal()` from `OrganizationService` in a field initializer. Read their `isPending`, `data`, and `error` properties. Better Auth refreshes these reads as the active organization changes. [Better Auth active organization](https://better-auth.com/docs/plugins/organization#use-active-organization)
 
 ## 🛡️ Guards
 This library ships with guards to quickly set up route protection.
